@@ -29,6 +29,8 @@ import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
+import { ReaderWelcome } from './ReaderWelcome';
+import { collectReadingPositions, CREATE_READING_SYNC, readingSyncAvailable, readingSyncPreferenceKey, READING_SYNC_INTERVAL, RECORD_SYNC_POSITION } from './readingSync';
 import { AccountSettings } from './AccountSettings';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
@@ -123,17 +125,19 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
-  const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name'> | null>(null);
+  const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name' | 'userId'> | null>(null);
+  const [welcomeSeen, setWelcomeSeen] = useState(true);
+  const [syncUser, setSyncUser] = useState<string | null>(null);
   const profileUpdated = useRef(false);
-  const updateProfile = useCallback((session: Pick<AccountSession, 'email' | 'name'> | null) => {
+  const updateProfile = useCallback((session: Pick<AccountSession, 'email' | 'name' | 'userId'> | null) => {
     profileUpdated.current = true;
-    setProfile(session ? { email: session.email, name: session.name } : null);
+    setProfile(session ? { email: session.email, name: session.name, userId: session.userId } : null);
   }, []);
   useEffect(() => {
     if (!accountEnabled) return;
     let active = true;
     void loadAccountSession().then(session => {
-      if (active && !profileUpdated.current && session) setProfile({ email: session.email, name: session.name });
+      if (active && !profileUpdated.current && session) setProfile({ email: session.email, name: session.name, userId: session.userId });
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -437,6 +441,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const [positionsByBook, setPositionsByBook] = useState<Record<string, Record<number, string>>>({});
   const [lastByBook, setLastByBook] = useState<Record<string, string>>({});
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
+  const positionRevision = useRef(new Map<string, number>());
   const positionWrites = useRef<Promise<void>>(Promise.resolve());
   const [editing, setEditing] = useState<string | null>(null);
   const activeSelection = useRef<{passageId:string; language:'en'|'hi'|'sa'; start:number; end:number; anchorStart:number; anchorEnd:number} | null>(null);
@@ -486,7 +491,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         await database.runAsync("UPDATE settings SET value = 'sa' WHERE key = 'language' AND value = 'hi'");
         await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('gita-trust-migrated', '1')");
       }
-      await database.execAsync(MIGRATE_NOTES_SQL + CREATE_REPORT_QUEUE);
+      await database.execAsync(MIGRATE_NOTES_SQL + CREATE_REPORT_QUEUE + CREATE_READING_SYNC);
       const rows = await database.getAllAsync<{id: string; note: string}>('SELECT id, note FROM saves');
       const noteRows = await database.getAllAsync<{id:string;note:string}>('SELECT id, note FROM verse_notes');
       setSaved(Object.fromEntries(rows.map(row => [row.id, row.note])));
@@ -527,10 +532,11 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       const lang = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'language'");
       if (lang?.value === 'en' || lang?.value === 'hi' || lang?.value === 'sa') setLanguage(selectedBook.languages.includes(lang.value) ? lang.value : selectedBook.languages[0]);
       else if (!selectedBook.languages.includes('hi')) setLanguage(selectedBook.languages[0]);
-      const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
+      const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'reader-welcome-seen', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
       const values = Object.fromEntries(appearanceRows.map(row => [row.key, row.value]));
       setVoiceSelections(parseVoiceSelections(values['voice-selections']));
       setWalkthroughSeen(readerWalkthroughSeen(values[READER_WALKTHROUGH_KEY]));
+      setWelcomeSeen(values['reader-welcome-seen'] === 'true');
       setDefaultImmersive(values['default-fullscreen'] === 'true');
       if (values['auto-scroll-enabled'] === 'true') setAutoScrollEnabled(true);
       const savedScrollSeconds = Number(values['auto-scroll-seconds']);
@@ -806,6 +812,69 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       return true;
     } catch {Alert.alert(t("Could not save"),t("Please try again.")); return false;}
   }
+  const profileUserId = profile?.userId;
+  const readingSyncEnabled = !!profileUserId && syncUser === profileUserId;
+
+  useEffect(() => {
+    const database = db.current;
+    if (!ready || !profileUserId || !database || !readingSyncAvailable) return;
+    let active = true;
+    void database.getFirstAsync<{value: string}>('SELECT value FROM settings WHERE key = ?', readingSyncPreferenceKey(profileUserId))
+      .then(row => { if (active) setSyncUser(row?.value === 'true' ? profileUserId : null); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [ready, profileUserId]);
+
+  async function setReadingSync(value: boolean) {
+    if (!profileUserId || !db.current) return;
+    await setting(readingSyncPreferenceKey(profileUserId), String(value));
+    setSyncUser(value ? profileUserId : null);
+  }
+
+  useEffect(() => {
+    const database = db.current;
+    if (!ready || !appActive || !readingSyncEnabled || !profileUserId || !database) return;
+    const lifecycle = new AbortController();
+    let busy = false;
+    async function sync() {
+      if (busy || lifecycle.signal.aborted || !database || !profileUserId) return;
+      busy = true;
+      try {
+        const session = await loadAccountSession();
+        if (session?.userId !== profileUserId || lifecycle.signal.aborted) return;
+        await positionWrites.current;
+        if (lifecycle.signal.aborted) return;
+        const positions = await collectReadingPositions(database, session, profileUserId, lifecycle.signal);
+        positionWrites.current = positionWrites.current.then(async () => {
+          for (const remote of positions) {
+            if (lifecycle.signal.aborted) return;
+            const book = books.find(item => item.id === remote.bookId);
+            const passage = book?.passages.find(item => item.id === remote.passageId);
+            if (!book || !passage) continue;
+            const revision = positionRevision.current.get(book.id);
+            const saved = await database.getFirstAsync<{updatedAt:number}>(
+              'SELECT updatedAt FROM reading_sync WHERE userId = ? AND bookId = ?', profileUserId, book.id,
+            );
+            if (lifecycle.signal.aborted || positionRevision.current.get(book.id) !== revision || (saved && saved.updatedAt >= remote.updatedAt)) continue;
+            // The open reader stays on its current verse. Future opens use the synced position.
+            await database.runAsync(SAVE_POSITION_SQL, bookPositionKey(book.id), passage.id, chapterPositionKey(book.id, passage.chapter), passage.id);
+            await database.runAsync(RECORD_SYNC_POSITION, profileUserId, book.id, passage.id, remote.updatedAt, 0);
+            if (lifecycle.signal.aborted) return;
+            if (positionRevision.current.get(book.id) !== revision) continue;
+            setLastByBook(current => ({...current, [book.id]: passage.id}));
+            setPositionsByBook(current => ({...current, [book.id]: {...current[book.id], [passage.chapter]: passage.id}}));
+          }
+        }).catch(() => {});
+        await positionWrites.current;
+      } catch {
+        // Local reading remains available. Pending changes are retried on the next tick or foreground.
+      } finally { busy = false; }
+    }
+    void sync();
+    const timer = setInterval(() => void sync(), READING_SYNC_INTERVAL);
+    return () => { lifecycle.abort(); clearInterval(timer); };
+  }, [ready, appActive, readingSyncEnabled, profileUserId]);
+
   const rememberPosition = useCallback((i: number) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
     const passage = book.passages[i];
@@ -818,11 +887,19 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     setIndex(i);
     setPositionsByBook(current => ({...current, [book.id]: {...current[book.id], [passage.chapter]: passage.id}}));
     setLastByBook(current => ({...current, [book.id]: passage.id}));
+    positionRevision.current.set(book.id, (positionRevision.current.get(book.id) ?? 0) + 1);
+    const syncTimestamp = Date.now();
     // Keep rapid swipes in order; both positions are saved in one atomic statement.
     positionWrites.current = positionWrites.current.then(async () => {
       await database.runAsync(SAVE_POSITION_SQL, bookPositionKey(book.id), passage.id, chapterPositionKey(book.id, passage.chapter), passage.id);
+      if (readingSyncEnabled && profileUserId && i !== previousIndex) {
+        try {
+          const consent = await database.getFirstAsync<{value:string}>('SELECT value FROM settings WHERE key = ?', readingSyncPreferenceKey(profileUserId));
+          if (consent?.value === 'true') await database.runAsync(RECORD_SYNC_POSITION, profileUserId, book.id, passage.id, syncTimestamp, 1);
+        } catch { /* The offline position has already been saved. */ }
+      }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t]);
+  }, [activeBookId, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
@@ -1338,7 +1415,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         </View>}
         {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={musicControl}/>}
         {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile} onSaved={() => {
+          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined} onSaved={() => {
             if (isWideIPad) setSplitSettingsStack(['menu']);
             if (pathname !== '/settings') router.dismissTo('/settings');
           }}/>}
@@ -1856,6 +1933,13 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       </View>
     </View>}
   </SafeAreaView>;
-  return <ReaderSectionsContext.Provider value={{renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chaptersContent,renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}</ReaderSectionsContext.Provider>;
+  return <ReaderSectionsContext.Provider value={{renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chaptersContent,renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
+    {ready && !welcomeSeen && Platform.OS !== 'web' && <ReaderWelcome colors={colors} hindi={appLanguage==='hi'}
+      canSync={accountEnabled && readingSyncAvailable} signedIn={!!profile} onFinish={openAccount => {
+        setWelcomeSeen(true);
+        void setting('reader-welcome-seen', 'true').catch(() => {});
+        if (openAccount) openSettingsPage('account');
+      }}/>}
+  </ReaderSectionsContext.Provider>;
 }
 const createStyles = (colors: Palette) => StyleSheet.create({root:{flex:1,backgroundColor:colors.paper},loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},downloadBanner:{minHeight:48,flexDirection:"row",alignItems:"center",paddingHorizontal:20,gap:12,backgroundColor:colors.white},downloadBannerText:{flex:1,color:colors.ink,fontSize:14},downloadCancel:{color:colors.accent,fontSize:14,fontWeight:"600"},header:{paddingHorizontal:16,paddingTop:8,paddingBottom:8,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomWidth:1,borderColor:colors.line},language:{paddingVertical:10,paddingHorizontal:14,backgroundColor:colors.white,borderRadius:24},languageText:{fontWeight:'600',color:colors.ink},readerBack:{fontSize:34,lineHeight:40,color:colors.ink},playbackStatus:{minHeight:30,alignItems:"center",justifyContent:"center",paddingBottom:6},readerMenuOverlay:{position:"absolute",top:0,right:0,bottom:0,left:0,justifyContent:"flex-end",zIndex:10},readerMenuBackdrop:{position:"absolute",top:0,right:0,bottom:0,left:0},readerMenuTitle:{fontFamily:"serif",fontSize:22,color:colors.ink,marginBottom:8},readerMenuItem:{flex:1,fontSize:16,fontWeight:"600",color:colors.ink},profileButton:{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center'},profileGlyph:{width:24,height:24,transform:[{scale:0.85}]},profileHead:{position:'absolute',top:1,left:8,width:8,height:8,borderWidth:1.5,borderColor:colors.ink,borderRadius:4},profileShoulders:{position:'absolute',bottom:2,left:3,width:18,height:10,borderWidth:1.5,borderColor:colors.ink,borderTopLeftRadius:10,borderTopRightRadius:10,borderBottomWidth:0},settingsScreen:{flex:1,backgroundColor:colors.paper},settingsNavigationHeader:{minHeight:64,flexDirection:'row',alignItems:'center',paddingHorizontal:16,borderBottomWidth:1,borderColor:colors.line},settingsBackButton:{width:44,height:48,alignItems:'center',justifyContent:'center',marginRight:8},settingsNavigationTitle:{flex:1,fontSize:20,fontWeight:'600',color:colors.ink},settingsList:{paddingHorizontal:24,paddingTop:16,paddingBottom:32},settingsCredits:{paddingTop:24,paddingBottom:16,gap:8},settingsCreditText:{fontSize:13,lineHeight:20,color:colors.muted},settingsCreditLink:{fontSize:13,lineHeight:20,color:colors.accent,textDecorationLine:"underline",alignSelf:"flex-start"},settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},choiceRow:{minHeight:68,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:14,borderBottomWidth:1,borderColor:colors.line},choiceCheck:{fontSize:20,fontWeight:'600',color:colors.accent,minWidth:24,textAlign:'center'},paletteName:{flex:1,fontSize:16,color:colors.ink},paletteSwatches:{flexDirection:'row',gap:6},paletteSwatch:{width:24,height:24,borderRadius:12,borderWidth:1,borderColor:colors.line},colorHints:{gap:10},colorHint:{fontSize:14,lineHeight:21,color:colors.muted},colorHintStrong:{fontWeight:'600',color:colors.ink},settingsHeader:{flexDirection:'row',alignItems:'center',paddingHorizontal:20,paddingVertical:16,borderBottomWidth:1,borderColor:colors.line},settingsTitle:{flex:1,fontFamily:'serif',fontSize:24,color:colors.ink},backIcon:{fontSize:32,color:colors.ink,lineHeight:36},closeIcon:{fontSize:28,color:colors.muted},settingsMenu:{padding:24},settingsMenuRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,padding:20,borderRadius:16,backgroundColor:colors.white},settingsMenuText:{flex:1,gap:6},settingsMenuTitle:{fontSize:16,fontWeight:'600',color:colors.ink},settingsMenuDescription:{fontSize:14,color:colors.muted},settingsChevron:{fontSize:28,color:colors.muted},settingsContent:{gap:32,padding:24},preferenceGroup:{gap:16},readingGroup:{gap:12},readingHeading:{fontSize:17,lineHeight:24,fontWeight:'600',color:colors.ink},readingOptionTitle:{fontSize:16,lineHeight:24,fontWeight:'400',color:colors.ink},readingChoiceRow:{paddingLeft:8},preferenceLabel:{fontSize:14,fontWeight:'600',color:colors.ink},sizeOptions:{flexDirection:'row',gap:8},sizeOption:{flex:1,minHeight:88,borderRadius:12,backgroundColor:colors.paper,padding:12,alignItems:'center',justifyContent:'center',gap:8},selectedOption:{backgroundColor:colors.accent},selectedText:{color:colors.onAccent,fontWeight:'600'},sizeSample:{color:colors.ink},optionLabel:{fontSize:13,color:colors.muted},backgroundOption:{flex:1,alignItems:'center',gap:8,minHeight:72},imageSwatch:{overflow:'hidden',backgroundColor:colors.ink},swatchImage:{position:'absolute',width:'100%',height:'100%'},swatchCheck:{color:'#fff',fontSize:20,textShadowColor:'#000',textShadowRadius:4},imagePreview:{height:136,borderRadius:14,overflow:'hidden',justifyContent:'center',alignItems:'center',backgroundColor:'#181818'},imagePreviewText:{fontFamily:'serif',fontSize:20,color:'#fff'},blurHeading:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},blurSlider:{width:'100%',height:44,marginTop:8},blurLabels:{flexDirection:'row',justifyContent:'space-between'},imageHelp:{fontSize:13,lineHeight:20,color:colors.muted,marginTop:6},imageGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},imageOption:{width:72,height:92,borderRadius:12,overflow:'hidden',borderWidth:2,borderColor:'transparent'},imageOptionSelected:{borderColor:colors.accent},imageThumbnail:{width:'100%',height:'100%'},imageCheck:{position:'absolute',right:4,top:4,width:22,height:22,borderRadius:11,backgroundColor:colors.accent,alignItems:'center',justifyContent:'center'},imageCheckText:{color:colors.onAccent,fontSize:14,fontWeight:'700'},addImages:{alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:16,borderRadius:20,backgroundColor:colors.white},addImagesText:{color:colors.accent,fontWeight:'600'},swatch:{width:48,height:48,borderRadius:24,borderWidth:2,alignItems:'center',justifyContent:'center'},doneButton:{alignItems:'center'},main:{flex:1},fixedBackground:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden',backgroundColor:'#181818'},backgroundImage:{width:'100%',height:'100%'},filteredBackgroundImage:{position:'absolute',width:'100%',height:'100%'},backgroundScrim:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'rgba(0,0,0,0.64)'},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},eyebrow:{fontSize:10,fontWeight:'700',letterSpacing:1.6,color:colors.accent},reading:{flex:1},readingContent:{flexGrow:1,justifyContent:'center',paddingVertical:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},referenceGroup:{alignItems:'flex-start',gap:12,flex:1},lookupButton:{maxWidth:'100%',paddingHorizontal:16,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},lookupText:{fontSize:14,fontWeight:'600',color:colors.accent},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},heart:{fontSize:22,color:colors.accent},noteIcon:{fontSize:20,color:colors.ink},section:{flex:1,paddingHorizontal:28,paddingTop:12},title:{fontFamily:'serif',fontSize:32,color:colors.ink,marginTop:8,marginBottom:24},row:{paddingVertical:20,borderBottomWidth:1,borderColor:colors.line,flexDirection:'row',alignItems:'center',gap:16},rowLabel:{fontSize:10,letterSpacing:1,color:colors.accent,fontWeight:'700'},rowTitle:{fontSize:18,lineHeight:26,color:colors.ink,marginTop:8,fontFamily:'serif'},bookRow:{minHeight:148,paddingVertical:16,borderBottomWidth:1,borderColor:colors.line,flexDirection:"row",alignItems:"center",gap:18},bookCover:{width:76,height:114,borderRadius:5,backgroundColor:colors.line},bookTitle:{fontSize:19,lineHeight:26,color:colors.ink,fontFamily:"serif"},bookDetail:{fontSize:13,lineHeight:20,color:colors.muted,marginTop:6},chapterProgress:{marginTop:16,gap:8},progressLabels:{flexDirection:'row',justifyContent:'space-between',gap:8},progressText:{fontSize:13,color:colors.muted},progressTrack:{height:4,borderRadius:2,backgroundColor:colors.line,overflow:'hidden'},progressFill:{height:'100%',borderRadius:2,backgroundColor:colors.accent},arrow:{fontSize:22,color:colors.muted},empty:{color:colors.muted,lineHeight:24,marginTop:24},nav:{flexDirection:'row',borderTopWidth:1,borderColor:colors.line,backgroundColor:colors.white,paddingVertical:12},navItem:{flex:1,alignItems:'center',padding:8},navText:{fontSize:13,color:colors.muted},navActive:{color:colors.accent,fontWeight:'700'},dot:{width:4,height:4,borderRadius:2,marginTop:6},dotActive:{backgroundColor:colors.accent},overlay:{flex:1,justifyContent:'flex-end'},dictionaryOverlay:{flex:1,justifyContent:'flex-end'},dictionaryBackdrop:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'#0007'},dictionarySheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,paddingHorizontal:24,paddingBottom:32,maxHeight:'75%'},dictionaryContent:{flexGrow:1,gap:20,paddingHorizontal:24,paddingTop:24,paddingBottom:32},dictionaryLoading:{flexDirection:'row',alignItems:'center',gap:12},dictionaryGroup:{gap:10},dictionaryBody:{fontSize:16,lineHeight:24,color:colors.ink},dictionaryMeta:{fontSize:13,lineHeight:20,color:colors.muted},dictionaryLink:{fontSize:14,color:colors.accent,fontWeight:'600'},sheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:24},input:{minHeight:120,textAlignVertical:'top',backgroundColor:colors.paper,borderRadius:12,padding:16,color:colors.ink,fontSize:16},sheetActions:{flexDirection:'row',justifyContent:'flex-end',gap:12,marginTop:16},button:{paddingVertical:12,paddingHorizontal:18,borderRadius:20},buttonPrimary:{backgroundColor:colors.accent}});

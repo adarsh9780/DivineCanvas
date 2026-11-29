@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { AccountRequestError, deleteAccount, loadAccountSession, refreshAccountProfile, requestEmailCode, saveAccountProfile, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
 import type { Palette } from './readingAppearance';
 
-type Profile = Pick<AccountSession, 'email' | 'name'>;
+type Profile = Pick<AccountSession, 'email' | 'name' | 'userId'>;
 
-export function AccountSettings({ colors, hindi, onProfileChange, onSaved }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void }) {
+export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncEnabled, onSyncChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void; syncEnabled: boolean; onSyncChange?: (value: boolean) => Promise<void> }) {
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [email, setEmail] = useState('');
@@ -234,6 +234,16 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved }: { c
         style={[styles.button, { backgroundColor: colors.accent, opacity: busy || !profileChanged ? 0.55 : 1 }]}>
         <Text style={[styles.label, { color: colors.onAccent }]}>{hindi ? 'प्रोफ़ाइल सहेजें' : 'Save profile'}</Text>
       </Pressable>
+      {session.userId && onSyncChange && <View style={styles.syncRow}>
+        <View style={{flex:1,gap:4}}>
+          <Text style={[styles.label, { color: colors.ink }]}>{hindi ? 'पढ़ने की जगह सिंक करें' : 'Sync reading position'}</Text>
+          <Text style={[styles.description, {color: colors.muted}]}>{hindi ? 'रीडिंग की आखिरी जगह अन्य उपकरणों पर भी उपलब्ध होगी।' : 'Resume each book on your other devices. Changes upload at most once every five minutes.'}</Text>
+        </View>
+        <Switch accessibilityLabel={hindi ? 'पढ़ने की जगह सिंक करें' : 'Sync reading position'} value={syncEnabled} disabled={busy}
+          trackColor={{true:colors.accent}} onValueChange={value => {
+            void onSyncChange(value).catch(() => setError(hindi ? 'सिंक की पसंद सहेजी नहीं जा सकी।' : 'Couldn’t save the sync setting.'));
+          }}/>
+      </View>}
       <View style={[styles.accountActions, { borderColor: colors.line }]}>
         <Pressable accessibilityRole="button" disabled={busy} onPress={confirmSignOut} style={styles.button}>
           <Text style={[styles.label, { color: colors.accent }]}>{signOutLabel}</Text>
@@ -259,6 +269,7 @@ const styles = StyleSheet.create({
   field: { gap: 8 },
   input: { minHeight: 48, paddingHorizontal: 16, fontSize: 17, borderWidth: 1, borderRadius: 12 },
   button: { minHeight: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  syncRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   accountActions: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
   links: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

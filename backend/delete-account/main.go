@@ -28,14 +28,14 @@ func Main(ctx openruntimes.Context) openruntimes.Response {
 		return ctx.Res.Text("Account deletion unavailable", ctx.Res.WithStatusCode(http.StatusServiceUnavailable))
 	}
 
-	status := deleteSignedInUser(endpoint, project, jwt, key)
+	status := deleteSignedInUser(endpoint, project, jwt, key, os.Getenv("READING_SYNC_DATABASE_ID"))
 	if status == http.StatusNoContent {
 		return ctx.Res.Text("", ctx.Res.WithStatusCode(status))
 	}
 	return ctx.Res.Text("Could not delete account", ctx.Res.WithStatusCode(status))
 }
 
-func deleteSignedInUser(endpoint, project, jwt, key string) int {
+func deleteSignedInUser(endpoint, project, jwt, key, database string) int {
 	// Resolve the caller from their Appwrite session. The client cannot select a deletion target.
 	accountReq, err := http.NewRequest(http.MethodGet, endpoint+"/account", nil)
 	if err != nil {
@@ -58,6 +58,10 @@ func deleteSignedInUser(endpoint, project, jwt, key string) int {
 		return http.StatusBadGateway
 	}
 
+	if database == "" || !deleteReadingPositions(endpoint, project, jwt, database) {
+		return http.StatusBadGateway
+	}
+
 	deleteReq, err := http.NewRequest(http.MethodDelete, endpoint+"/users/"+url.PathEscape(account.ID), nil)
 	if err != nil {
 		return http.StatusBadGateway
@@ -73,4 +77,51 @@ func deleteSignedInUser(endpoint, project, jwt, key string) int {
 		return http.StatusBadGateway
 	}
 	return http.StatusNoContent
+}
+
+func deleteReadingPositions(endpoint, project, jwt, database string) bool {
+	rowsURL := endpoint + "/tablesdb/" + url.PathEscape(database) + "/tables/reading_progress/rows"
+	request := func(method, target string) (*http.Response, error) {
+		req, err := http.NewRequest(method, target, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("X-Appwrite-Project", project)
+		req.Header.Set("X-Appwrite-JWT", jwt)
+		return client.Do(req)
+	}
+
+	for {
+		res, err := request(http.MethodGet, rowsURL)
+		if err != nil {
+			return false
+		}
+		var page struct {
+			Rows []struct {
+				ID string `json:"$id"`
+			} `json:"rows"`
+		}
+		decodeErr := json.NewDecoder(res.Body).Decode(&page)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || decodeErr != nil || page.Rows == nil {
+			return false
+		}
+		if len(page.Rows) == 0 {
+			return true
+		}
+		// Each list uses the caller's JWT and returns only rows they own.
+		for _, row := range page.Rows {
+			if row.ID == "" {
+				return false
+			}
+			res, err := request(http.MethodDelete, rowsURL+"/"+url.PathEscape(row.ID))
+			if err != nil {
+				return false
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusNoContent && res.StatusCode != http.StatusNotFound {
+				return false
+			}
+		}
+	}
 }
