@@ -13,8 +13,10 @@ export type TranslationReport = {
 
 const origin = process.env.EXPO_PUBLIC_APPWRITE_ENDPOINT;
 const project = process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID;
-const translationReportsURL = origin?.startsWith('https://') && project
-  ? `${origin.replace(/\/$/, '')}/tablesdb/divinecanvas/tables/translation_reports/rows`
+const databaseId = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID;
+const reportsTableId = process.env.EXPO_PUBLIC_APPWRITE_REPORTS_TABLE_ID;
+const translationReportsURL = origin?.startsWith('https://') && project && databaseId && reportsTableId
+  ? `${origin.replace(/\/$/, '')}/tablesdb/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(reportsTableId)}/rows`
   : null;
 
 export const translationReportsEnabled = translationReportsURL !== null;
