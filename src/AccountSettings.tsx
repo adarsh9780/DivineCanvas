@@ -5,7 +5,7 @@ import type { Palette } from './readingAppearance';
 
 type Profile = Pick<AccountSession, 'email' | 'name'>;
 
-export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void }) {
+export function AccountSettings({ colors, hindi, onProfileChange, onSaved }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void }) {
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [email, setEmail] = useState('');
@@ -17,7 +17,8 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const working = useRef(false);
-  const action = hindi ? (session ? 'साइन आउट' : challenge ? 'साइन इन' : 'कोड भेजें') : (session ? 'Sign out' : challenge ? 'Sign in' : 'Send code');
+  const action = challenge ? (hindi ? 'साइन इन' : 'Sign in') : (hindi ? 'कोड भेजें' : 'Send code');
+  const signOutLabel = hindi ? 'साइन आउट' : 'Sign out';
 
   useEffect(() => {
     let active = true;
@@ -51,21 +52,12 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
   }, [restoreAttempt, onProfileChange]);
 
   async function submit(resend = false) {
-    if (busy || working.current) return;
+    if (busy || working.current || session) return;
     working.current = true;
     setBusy(true);
     setError('');
     try {
-      if (session) {
-        await signOutAccount(session);
-        setSession(null);
-        onProfileChange(null);
-        setName('');
-        setContact('');
-        setEmail('');
-        setChallenge(null);
-        setCode('');
-      } else if (challenge && !resend) {
+      if (challenge && !resend) {
         const verified = await verifyEmailCode(challenge, code, email.trim());
         setSession(verified);
         setName(verified.name ?? '');
@@ -85,7 +77,7 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
     } catch (error) {
       const status = error instanceof AccountRequestError ? error.status : 0;
       if (status === 429) setError(hindi ? 'कुछ देर बाद फिर कोशिश करें।' : 'Wait a moment before trying again.');
-      else if (challenge && !resend && !session && (status === 400 || status === 401)) {
+      else if (challenge && !resend && (status === 400 || status === 401)) {
         setError(hindi ? 'कोड गलत है या उसकी समय सीमा समाप्त हो गई है।' : 'That code is incorrect or expired.');
       } else {
         setError(hindi ? 'यह काम पूरा नहीं हो सका। फिर कोशिश करें।' : 'Couldn’t complete this request. Try again.');
@@ -114,12 +106,43 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
       setName(updated.name ?? '');
       setContact(updated.contact ?? '');
       onProfileChange(updated);
+      onSaved();
     } catch {
       setError(hindi ? 'प्रोफ़ाइल सहेजी नहीं जा सकी। फिर कोशिश करें।' : 'Couldn’t save your profile. Try again.');
     } finally {
       setBusy(false);
       working.current = false;
     }
+  }
+
+  function confirmSignOut() {
+    if (!session || working.current) return;
+    const currentSession = session;
+    Alert.alert(hindi ? 'साइन आउट करें?' : 'Sign out?',
+      hindi ? 'इस डिवाइस से साइन आउट करें।' : 'Sign out of your account on this device.', [
+        { text: hindi ? 'रद्द करें' : 'Cancel', style: 'cancel' },
+        { text: signOutLabel, onPress: async () => {
+          if (working.current) return;
+          working.current = true;
+          setBusy(true);
+          setError('');
+          try {
+            await signOutAccount(currentSession);
+            setSession(null);
+            onProfileChange(null);
+            setName('');
+            setContact('');
+            setEmail('');
+            setChallenge(null);
+            setCode('');
+          } catch {
+            setError(hindi ? 'साइन आउट नहीं हो सका। फिर कोशिश करें।' : 'Couldn’t sign out. Try again.');
+          } finally {
+            working.current = false;
+            setBusy(false);
+          }
+        } },
+      ]);
   }
 
   function confirmDeletion() {
@@ -202,17 +225,25 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
       <TextInput accessibilityLabel={hindi ? 'फ़ोन नंबर (वैकल्पिक)' : 'Phone number (optional)'}
         autoComplete="tel" keyboardType="phone-pad" maxLength={24} editable={!busy} value={contact} onChangeText={setContact}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}/>
-      <Pressable accessibilityRole="button" disabled={busy || !profileChanged} onPress={() => void saveProfile()}
-        style={[styles.button, { alignSelf: 'flex-start', opacity: busy || !profileChanged ? 0.5 : 1 }]}>
-        <Text style={[styles.label, { color: colors.accent }]}>{hindi ? 'प्रोफ़ाइल सहेजें' : 'Save profile'}</Text>
-      </Pressable>
     </View>}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.ink }}>{error}</Text>}
-    <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{ busy, disabled }} disabled={disabled} onPress={() => void submit()} style={[styles.button, { backgroundColor: colors.accent, opacity: disabled && !busy ? 0.55 : 1 }]}>
+    {session ? <>
+      <Pressable accessibilityRole="button" disabled={busy || !profileChanged}
+        accessibilityState={{ disabled: busy || !profileChanged }}
+        onPress={() => void saveProfile()}
+        style={[styles.button, { backgroundColor: colors.accent, opacity: busy || !profileChanged ? 0.55 : 1 }]}>
+        <Text style={[styles.label, { color: colors.onAccent }]}>{hindi ? 'प्रोफ़ाइल सहेजें' : 'Save profile'}</Text>
+      </Pressable>
+      <View style={[styles.accountActions, { borderColor: colors.line }]}>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={confirmSignOut} style={styles.button}>
+          <Text style={[styles.label, { color: colors.accent }]}>{signOutLabel}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeletion} style={styles.button}>
+          <Text style={{ color: colors.dark ? '#ff9189' : '#a72e2a' }}>{hindi ? 'खाता मिटाएँ' : 'Delete account'}</Text>
+        </Pressable>
+      </View>
+    </> : <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{ busy, disabled }} disabled={disabled} onPress={() => void submit()} style={[styles.button, { backgroundColor: colors.accent, opacity: disabled && !busy ? 0.55 : 1 }]}>
       {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={[styles.label, { color: colors.onAccent }]}>{action}</Text>}
-    </Pressable>
-    {session && <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeletion} style={styles.button}>
-      <Text style={{ color: colors.dark ? '#ff9189' : '#a72e2a' }}>{hindi ? 'खाता मिटाएँ' : 'Delete account'}</Text>
     </Pressable>}
     {challenge && !session && <View style={styles.links}>
       <Pressable accessibilityRole="button" disabled={busy} style={styles.button} onPress={() => void submit(true)}><Text style={{ color: colors.accent }}>{hindi ? 'कोड दोबारा भेजें' : 'Resend code'}</Text></Pressable>
@@ -228,5 +259,6 @@ const styles = StyleSheet.create({
   field: { gap: 8 },
   input: { minHeight: 48, paddingHorizontal: 16, fontSize: 17, borderWidth: 1, borderRadius: 12 },
   button: { minHeight: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  accountActions: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
   links: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

@@ -1338,7 +1338,10 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         </View>}
         {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={musicControl}/>}
         {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile}/>}
+          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile} onSaved={() => {
+            if (isWideIPad) setSplitSettingsStack(['menu']);
+            if (pathname !== '/settings') router.dismissTo('/settings');
+          }}/>}
         </ScrollView> : settingsPage === 'menu' ? <ScrollView {...settingsScrollProps('menu')} contentContainerStyle={styles.settingsList}>
           <View style={{gap:12}}>
             {profileCard}
@@ -1577,6 +1580,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const renderSettings = (settingsPage:SettingsPage) => {
     if (!isWideIPad) return renderSettingsPage(settingsPage);
     const currentPage = splitSettingsStack[splitSettingsStack.length-1] ?? 'language';
+    if (currentPage === 'menu') return renderSettingsPage('menu');
     const selectedPage = currentPage === 'chapter-images' || currentPage === 'chapter-select' ? 'reading' : currentPage;
     const items = [
       {page:'account', label:appLanguage==='hi'?'खाता':'Account', icon:'person.crop.circle'},
