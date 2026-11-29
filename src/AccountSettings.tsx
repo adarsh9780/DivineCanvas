@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { AccountRequestError, getAccount, loadAccountSession, requestEmailCode, saveAccountName, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccountRequestError, deleteAccount, loadAccountSession, refreshAccountProfile, requestEmailCode, saveAccountProfile, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
 import type { Palette } from './readingAppearance';
 
 type Profile = Pick<AccountSession, 'email' | 'name'>;
 
 export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void }) {
   const [name, setName] = useState('');
+  const [contact, setContact] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -22,12 +23,10 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
     let active = true;
     async function restore() {
       try {
-        const saved = await loadAccountSession();
+        let saved = await loadAccountSession();
         if (!saved) { if (active) onProfileChange(null); return; }
         try {
-          const account = await getAccount(saved);
-          saved.name = account.name;
-          saved.email = account.email;
+          saved = await refreshAccountProfile(saved);
         } catch (error) {
           if (error instanceof AccountRequestError && error.status === 401) {
             await signOutAccount(saved);
@@ -38,6 +37,7 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
         if (active) {
           setSession(saved);
           setName(saved.name ?? '');
+          setContact(saved.contact ?? '');
           onProfileChange(saved);
         }
       } catch {
@@ -61,6 +61,7 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
         setSession(null);
         onProfileChange(null);
         setName('');
+        setContact('');
         setEmail('');
         setChallenge(null);
         setCode('');
@@ -68,6 +69,7 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
         const verified = await verifyEmailCode(challenge, code, email.trim());
         setSession(verified);
         setName(verified.name ?? '');
+        setContact(verified.contact ?? '');
         onProfileChange(verified);
         setCode('');
         setChallenge(null);
@@ -94,22 +96,58 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
     }
   }
 
-  async function saveName() {
-    if (!session || working.current || !name.trim() || name.trim() === session.name) return;
+  const profileChanged = !!session && ((!!name.trim() && name.trim() !== session.name) || contact.trim() !== (session.contact ?? ''));
+
+  async function saveProfile() {
+    if (!session || working.current || !profileChanged) return;
+    const phone = contact.trim().replace(/[ ()-]/g, '');
+    if (phone && !/^\+?\d{7,15}$/.test(phone)) {
+      setError(hindi ? 'सही फ़ोन नंबर डालें।' : 'Enter a valid phone number.');
+      return;
+    }
     working.current = true;
     setBusy(true);
     setError('');
     try {
-      const updated = await saveAccountName(session, name);
+      const updated = await saveAccountProfile(session, name, phone);
       setSession(updated);
       setName(updated.name ?? '');
+      setContact(updated.contact ?? '');
       onProfileChange(updated);
     } catch {
-      setError(hindi ? 'नाम सहेजा नहीं जा सका। फिर कोशिश करें।' : 'Couldn’t save your name. Try again.');
+      setError(hindi ? 'प्रोफ़ाइल सहेजी नहीं जा सकी। फिर कोशिश करें।' : 'Couldn’t save your profile. Try again.');
     } finally {
       setBusy(false);
       working.current = false;
     }
+  }
+
+  function confirmDeletion() {
+    if (!session || working.current) return;
+    const currentSession = session;
+    Alert.alert(hindi ? 'खाता मिटाएँ?' : 'Delete account?',
+      hindi ? 'आपका खाता और ऑनलाइन प्रोफ़ाइल स्थायी रूप से मिट जाएँगे। इस डिवाइस पर किताबें, नोट और पढ़ने की स्थिति बनी रहेंगी।'
+        : 'Your account and online profile will be permanently deleted. Books, notes, and reading progress on this device will stay here.', [
+        { text: hindi ? 'रद्द करें' : 'Cancel', style: 'cancel' },
+        { text: hindi ? 'खाता मिटाएँ' : 'Delete account', style: 'destructive', onPress: () => {
+          if (working.current) return;
+          working.current = true;
+          setBusy(true);
+          setError('');
+          void deleteAccount(currentSession).then(() => {
+            setSession(null);
+            setEmail('');
+            setName('');
+            setContact('');
+            onProfileChange(null);
+          }).catch(() => {
+            setError(hindi ? 'खाता नहीं मिटाया जा सका। फिर कोशिश करें।' : 'Couldn’t confirm account deletion. Try again.');
+          }).finally(() => {
+            working.current = false;
+            setBusy(false);
+          });
+        } },
+      ]);
   }
 
   if (restoreFailed) return <View style={styles.group}>
@@ -157,18 +195,25 @@ export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Pa
         editable={!busy}
         value={name}
         onChangeText={setName}
-        onSubmitEditing={() => void saveName()}
+        onSubmitEditing={() => void saveProfile()}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}
       />
-      <Pressable accessibilityRole="button" disabled={busy || !name.trim() || name.trim()===session.name}
-        onPress={() => void saveName()} style={[styles.button, { alignSelf: 'flex-start', opacity: busy || !name.trim() || name.trim()===session.name ? 0.5 : 1 }]}>
-        <Text style={[styles.label, { color: colors.accent }]}>{hindi ? 'नाम सहेजें' : 'Save name'}</Text>
+      <Text style={[styles.label, { color: colors.ink }]}>{hindi ? 'फ़ोन नंबर (वैकल्पिक)' : 'Phone number (optional)'}</Text>
+      <TextInput accessibilityLabel={hindi ? 'फ़ोन नंबर (वैकल्पिक)' : 'Phone number (optional)'}
+        autoComplete="tel" keyboardType="phone-pad" maxLength={24} editable={!busy} value={contact} onChangeText={setContact}
+        style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}/>
+      <Pressable accessibilityRole="button" disabled={busy || !profileChanged} onPress={() => void saveProfile()}
+        style={[styles.button, { alignSelf: 'flex-start', opacity: busy || !profileChanged ? 0.5 : 1 }]}>
+        <Text style={[styles.label, { color: colors.accent }]}>{hindi ? 'प्रोफ़ाइल सहेजें' : 'Save profile'}</Text>
       </Pressable>
     </View>}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.ink }}>{error}</Text>}
     <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{ busy, disabled }} disabled={disabled} onPress={() => void submit()} style={[styles.button, { backgroundColor: colors.accent, opacity: disabled && !busy ? 0.55 : 1 }]}>
       {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={[styles.label, { color: colors.onAccent }]}>{action}</Text>}
     </Pressable>
+    {session && <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeletion} style={styles.button}>
+      <Text style={{ color: colors.dark ? '#ff9189' : '#a72e2a' }}>{hindi ? 'खाता मिटाएँ' : 'Delete account'}</Text>
+    </Pressable>}
     {challenge && !session && <View style={styles.links}>
       <Pressable accessibilityRole="button" disabled={busy} style={styles.button} onPress={() => void submit(true)}><Text style={{ color: colors.accent }}>{hindi ? 'कोड दोबारा भेजें' : 'Resend code'}</Text></Pressable>
       <Pressable accessibilityRole="button" disabled={busy} style={styles.button} onPress={() => { setChallenge(null); setCode(''); setError(''); }}><Text style={{ color: colors.accent }}>{hindi ? 'ईमेल बदलें' : 'Change email'}</Text></Pressable>
