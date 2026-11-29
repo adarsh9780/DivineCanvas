@@ -13,7 +13,7 @@ function SectionTabs() {
   return <NativeTabs hidden={hideTabs} tintColor={palettes[colorTheme].accent}>
     <NativeTabs.Trigger name="(books)"><NativeTabs.Trigger.Icon sf="book" md="menu_book"/><NativeTabs.Trigger.Label>{appLanguage==='hi'?'पुस्तकें':'Books'}</NativeTabs.Trigger.Label></NativeTabs.Trigger>
     <NativeTabs.Trigger name="explore"><NativeTabs.Trigger.Icon sf="sparkles" md="explore"/><NativeTabs.Trigger.Label>{appLanguage==='hi'?'अन्वेषण':'Explore'}</NativeTabs.Trigger.Label></NativeTabs.Trigger>
-    <NativeTabs.Trigger name="settings"><NativeTabs.Trigger.Icon sf="gearshape" md="settings"/><NativeTabs.Trigger.Label>{appLanguage==='hi'?'सेटिंग':'Settings'}</NativeTabs.Trigger.Label></NativeTabs.Trigger>
+    <NativeTabs.Trigger name="settings"><NativeTabs.Trigger.Icon sf="person.crop.circle" md="account_circle"/><NativeTabs.Trigger.Label>{appLanguage==='hi'?'प्रोफ़ाइल':'Profile'}</NativeTabs.Trigger.Label></NativeTabs.Trigger>
   </NativeTabs>;
 }
 export default function TabLayout() {return <ReaderProvider><SectionTabs/></ReaderProvider>;}

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { AccountRequestError, getAccount, loadAccountSession, requestEmailCode, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
+import { AccountRequestError, getAccount, loadAccountSession, requestEmailCode, saveAccountName, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
 import type { Palette } from './readingAppearance';
 
-export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boolean }) {
+type Profile = Pick<AccountSession, 'email' | 'name'>;
+
+export function AccountSettings({ colors, hindi, onProfileChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void }) {
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -20,16 +23,23 @@ export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boo
     async function restore() {
       try {
         const saved = await loadAccountSession();
-        if (!saved) return;
+        if (!saved) { if (active) onProfileChange(null); return; }
         try {
-          await getAccount(saved);
+          const account = await getAccount(saved);
+          saved.name = account.name;
+          saved.email = account.email;
         } catch (error) {
           if (error instanceof AccountRequestError && error.status === 401) {
             await signOutAccount(saved);
+            if (active) onProfileChange(null);
             return;
           }
         }
-        if (active) setSession(saved);
+        if (active) {
+          setSession(saved);
+          setName(saved.name ?? '');
+          onProfileChange(saved);
+        }
       } catch {
         if (active) setRestoreFailed(true);
       } finally {
@@ -38,7 +48,7 @@ export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boo
     }
     void restore();
     return () => { active = false; };
-  }, [restoreAttempt]);
+  }, [restoreAttempt, onProfileChange]);
 
   async function submit(resend = false) {
     if (busy || working.current) return;
@@ -49,11 +59,16 @@ export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boo
       if (session) {
         await signOutAccount(session);
         setSession(null);
+        onProfileChange(null);
+        setName('');
         setEmail('');
         setChallenge(null);
         setCode('');
       } else if (challenge && !resend) {
-        setSession(await verifyEmailCode(challenge, code, email.trim()));
+        const verified = await verifyEmailCode(challenge, code, email.trim());
+        setSession(verified);
+        setName(verified.name ?? '');
+        onProfileChange(verified);
         setCode('');
         setChallenge(null);
       } else {
@@ -73,6 +88,24 @@ export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boo
       } else {
         setError(hindi ? 'यह काम पूरा नहीं हो सका। फिर कोशिश करें।' : 'Couldn’t complete this request. Try again.');
       }
+    } finally {
+      setBusy(false);
+      working.current = false;
+    }
+  }
+
+  async function saveName() {
+    if (!session || working.current || !name.trim() || name.trim() === session.name) return;
+    working.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await saveAccountName(session, name);
+      setSession(updated);
+      setName(updated.name ?? '');
+      onProfileChange(updated);
+    } catch {
+      setError(hindi ? 'नाम सहेजा नहीं जा सका। फिर कोशिश करें।' : 'Couldn’t save your name. Try again.');
     } finally {
       setBusy(false);
       working.current = false;
@@ -112,6 +145,25 @@ export function AccountSettings({ colors, hindi }: { colors: Palette; hindi: boo
         onSubmitEditing={() => { if (!disabled) void submit(); }}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}
       />
+    </View>}
+    {session && <View style={styles.field}>
+      <Text style={[styles.label, { color: colors.ink }]}>{session.name ? (hindi ? 'प्रोफ़ाइल का नाम' : 'Profile name') : (hindi ? 'अपना प्रोफ़ाइल नाम चुनें' : 'Choose your profile name')}</Text>
+      <TextInput
+        accessibilityLabel={hindi ? 'प्रोफ़ाइल का नाम' : 'Profile name'}
+        autoComplete="name"
+        autoCapitalize="words"
+        autoCorrect={false}
+        maxLength={128}
+        editable={!busy}
+        value={name}
+        onChangeText={setName}
+        onSubmitEditing={() => void saveName()}
+        style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}
+      />
+      <Pressable accessibilityRole="button" disabled={busy || !name.trim() || name.trim()===session.name}
+        onPress={() => void saveName()} style={[styles.button, { alignSelf: 'flex-start', opacity: busy || !name.trim() || name.trim()===session.name ? 0.5 : 1 }]}>
+        <Text style={[styles.label, { color: colors.accent }]}>{hindi ? 'नाम सहेजें' : 'Save name'}</Text>
+      </Pressable>
     </View>}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.ink }}>{error}</Text>}
     <Pressable accessibilityRole="button" accessibilityLabel={action} accessibilityState={{ busy, disabled }} disabled={disabled} onPress={() => void submit()} style={[styles.button, { backgroundColor: colors.accent, opacity: disabled && !busy ? 0.55 : 1 }]}>

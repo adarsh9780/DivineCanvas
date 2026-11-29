@@ -9,8 +9,8 @@ const cookieHeader = 'X-Fallback-Cookies';
 const platformId = Platform.OS === 'ios' ? appConfig.expo.ios.bundleIdentifier : appConfig.expo.android.package;
 export const accountEnabled = (Platform.OS === 'ios' || Platform.OS === 'android') && !!endpoint?.startsWith('https://') && !!projectId;
 
-export type AccountSession = { cookies: string; email: string; expires: string };
-type Account = { email: string };
+export type AccountSession = { cookies: string; email: string; name?: string; expires: string };
+type Account = { email: string; name: string };
 
 export class AccountRequestError extends Error {
   constructor(readonly status: number) {
@@ -18,7 +18,7 @@ export class AccountRequestError extends Error {
   }
 }
 
-async function request(path: string, method: 'GET' | 'POST' | 'DELETE', body?: object, cookies?: string) {
+async function request(path: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: object, cookies?: string) {
   if (!accountEnabled || !projectId) throw new Error('Account unavailable');
   const headers: Record<string, string> = {
     'X-Appwrite-Project': projectId,
@@ -51,10 +51,11 @@ export async function verifyEmailCode(userId: string, code: string, email: strin
   const { expire }: { expire: string } = await response.json();
   const cookies = response.headers.get(cookieHeader);
   if (!cookies || !Number.isFinite(Date.parse(expire))) throw new Error('Missing session credential');
-  const session = { cookies, email, expires: expire };
+  const session: AccountSession = { cookies, email, expires: expire };
   try {
     const account = await getAccount(session);
     session.email = account.email;
+    session.name = account.name;
     await SecureStore.setItemAsync(sessionKey, JSON.stringify(session));
   } catch (error) {
     await request('/sessions/current', 'DELETE', undefined, cookies).catch(() => undefined);
@@ -66,6 +67,16 @@ export async function verifyEmailCode(userId: string, code: string, email: strin
 export async function getAccount(session: AccountSession): Promise<Account> {
   const response = await request('', 'GET', undefined, session.cookies);
   return response.json();
+}
+
+export async function saveAccountName(session: AccountSession, name: string): Promise<AccountSession> {
+  const displayName = name.trim();
+  if (!displayName || displayName.length > 128) throw new Error('Invalid profile name');
+  const response = await request('/name', 'PATCH', { name: displayName }, session.cookies);
+  const account: Account = await response.json();
+  const updated = { ...session, name: account.name, email: account.email };
+  await SecureStore.setItemAsync(sessionKey, JSON.stringify(updated));
+  return updated;
 }
 
 export async function loadAccountSession(): Promise<AccountSession | null> {

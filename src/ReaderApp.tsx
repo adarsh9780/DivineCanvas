@@ -30,7 +30,7 @@ import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
 import { AccountSettings } from './AccountSettings';
-import { accountEnabled } from './accountSession';
+import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { CREATE_REPORT_QUEUE, flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, musicUri, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
@@ -123,6 +123,21 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
+  const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name'> | null>(null);
+  const profileUpdated = useRef(false);
+  const updateProfile = useCallback((session: Pick<AccountSession, 'email' | 'name'> | null) => {
+    profileUpdated.current = true;
+    setProfile(session ? { email: session.email, name: session.name } : null);
+  }, []);
+  useEffect(() => {
+    if (!accountEnabled) return;
+    let active = true;
+    void loadAccountSession().then(session => {
+      if (active && !profileUpdated.current && session) setProfile({ email: session.email, name: session.name });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const [walkthroughSeen,setWalkthroughSeen] = useState(false);
   const [walkthroughVisible,setWalkthroughVisible] = useState(false);
   const [walkthroughSheetOpen,setWalkthroughSheetOpen] = useState(false);
@@ -1303,47 +1318,65 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     walkthroughs:{ios:'questionmark.circle',android:'help_outline'}, credits:{ios:'info.circle',android:'info'},
   } as const;
   const settingsIcon = (page:keyof typeof settingsIcons) => <SymbolView name={{...settingsIcons[page],web:settingsIcons[page].android}} size={22} tintColor={colors.accent} accessible={false}/>;
+  const profileTitle = appLanguage==='hi'?'प्रोफ़ाइल':'Profile';
+  const profileCard = accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')}
+    style={({pressed}) => ({flexDirection:'row',alignItems:'center',gap:12,padding:16,borderRadius:18,backgroundColor:colors.white,borderWidth:StyleSheet.hairlineWidth,borderColor:colors.line,opacity:pressed?0.65:1})}>
+    <View style={{width:54,height:54,borderRadius:27,alignItems:'center',justifyContent:'center',backgroundColor:colors.paper}}>
+      <SymbolView name={{ios:'person.fill',android:'person',web:'person'}} size={30} tintColor={colors.accent} accessible={false}/>
+    </View>
+    <View style={{flex:1,gap:4}}>
+      <Text style={{fontSize:23,fontWeight:'700',color:colors.ink}}>{profile?.name || (profile ? (appLanguage==='hi'?'अपना नाम जोड़ें':'Add your name') : (appLanguage==='hi'?'साइन इन करें':'Sign in'))}</Text>
+      <Text style={styles.settingsMenuDescription}>{profile?.email || (appLanguage==='hi'?'ईमेल कोड से साइन इन करें':'Sign in with an email code')}</Text>
+    </View>
+    <Text accessible={false} style={styles.arrow}>›</Text>
+  </Pressable>;
+  const profileGroupStyle = {paddingHorizontal:12,borderRadius:16,backgroundColor:colors.white,borderColor:colors.line,borderWidth:StyleSheet.hairlineWidth};
   const renderSettingsPage = (settingsPage:SettingsPage, inSplit = false) => <SafeAreaView style={styles.settingsScreen} edges={!inSplit && settingsPage !== 'menu' ? ['left','right','bottom'] : ['top','left','right','bottom']}>
         {inSplit && (settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <View style={styles.settingsNavigationHeader}>
           {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
         </View>}
-        {settingsPage === 'menu' && <SectionHeader title={t('Settings')} colors={colors} action={musicControl}/>}
+        {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={musicControl}/>}
         {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'}/>}
+          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile}/>}
         </ScrollView> : settingsPage === 'menu' ? <ScrollView {...settingsScrollProps('menu')} contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('account')}
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'खाता':'Account'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ईमेल कोड से साइन इन करें':'Sign in with an email code'}</Text></View>
-          </Pressable>}
-          <Pressable accessibilityRole="button" accessibilityLabel={t("App language")} onPress={() => openSettingsPage('language')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('language')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App language")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the language used in menus and settings.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Reading customisation")} onPress={() => openSettingsPage('reading')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('reading')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading customisation")}</Text><Text style={styles.settingsMenuDescription}>{t("Adjust text size and reading background.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("App appearance")} onPress={() => openSettingsPage('appearance')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('appearance')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App appearance")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the colors used throughout the app.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Reading playback")} onPress={() => openSettingsPage('playback')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('playback')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading playback")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage read aloud and auto-scroll.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Music")} onPress={() => openSettingsPage('music')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('music')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Music")}</Text><Text style={styles.settingsMenuDescription}>{t("Control background music and volume.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Dictionary")} onPress={() => openSettingsPage('dictionary')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('dictionary')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Dictionary")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage offline definitions and source information.")}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Downloaded resources")} onPress={() => openSettingsPage('downloads')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('downloads')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Downloaded resources")}</Text><Text style={styles.settingsMenuDescription}>{(appLanguage==='hi'?'ऑफ़लाइन किताबें, संगीत, आवाज़ मॉडल और शब्दकोश प्रबंधित करें।':'Manage offline books, music, voice models, and the dictionary.')}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'} onPress={() => openSettingsPage('privacy')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('privacy')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage === 'hi' ? 'आपका डेटा, डाउनलोड और संपर्क जानकारी।' : 'Your data, downloads and contact information.'}</Text></View>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => openSettingsPage('walkthroughs')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>{settingsIcon('walkthroughs')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'परिचय':'Walkthroughs'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पढ़ने और प्रश्नावली के परिचय फिर से देखें।':'Manage guides for reading and Prashnavali.'}</Text></View></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Credits")} onPress={() => openSettingsPage('credits')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-            {settingsIcon('credits')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Credits")}</Text><Text style={styles.settingsMenuDescription}>{t("Books, music, voice and other sources.")}</Text></View>
-          </Pressable>
+          <View style={{gap:12}}>
+            {profileCard}
+            <View style={profileGroupStyle}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("App language")} onPress={() => openSettingsPage('language')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('language')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App language")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the language used in menus and settings.")}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Reading customisation")} onPress={() => openSettingsPage('reading')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('reading')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading customisation")}</Text><Text style={styles.settingsMenuDescription}>{t("Adjust text size and reading background.")}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("App appearance")} onPress={() => openSettingsPage('appearance')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('appearance')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App appearance")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the colors used throughout the app.")}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Reading playback")} onPress={() => openSettingsPage('playback')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('playback')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading playback")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage read aloud and auto-scroll.")}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Music")} onPress={() => openSettingsPage('music')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('music')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Music")}</Text><Text style={styles.settingsMenuDescription}>{t("Control background music and volume.")}</Text></View>
+              </Pressable>
+            </View>
+            <View style={profileGroupStyle}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Dictionary")} onPress={() => openSettingsPage('dictionary')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('dictionary')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Dictionary")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage offline definitions and source information.")}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Downloaded resources")} onPress={() => openSettingsPage('downloads')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('downloads')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Downloaded resources")}</Text><Text style={styles.settingsMenuDescription}>{(appLanguage==='hi'?'ऑफ़लाइन किताबें, संगीत, आवाज़ मॉडल और शब्दकोश प्रबंधित करें।':'Manage offline books, music, voice models, and the dictionary.')}</Text></View>
+              </Pressable>
+            </View>
+            <View style={profileGroupStyle}>
+              <Pressable accessibilityRole="button" accessibilityLabel={appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'} onPress={() => openSettingsPage('privacy')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('privacy')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage === 'hi' ? 'आपका डेटा, डाउनलोड और संपर्क जानकारी।' : 'Your data, downloads and contact information.'}</Text></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => openSettingsPage('walkthroughs')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>{settingsIcon('walkthroughs')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'परिचय':'Walkthroughs'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पढ़ने और प्रश्नावली के परिचय फिर से देखें।':'Manage guides for reading and Prashnavali.'}</Text></View></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("Credits")} onPress={() => openSettingsPage('credits')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+                {settingsIcon('credits')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Credits")}</Text><Text style={styles.settingsMenuDescription}>{t("Books, music, voice and other sources.")}</Text></View>
+              </Pressable>
+            </View>
+          </View>
         </ScrollView> : settingsPage === 'walkthroughs' ? <ScrollView {...settingsScrollProps('walkthroughs')} contentContainerStyle={styles.settingsList}>
           <Text style={styles.imageHelp}>{appLanguage==='hi'?'किसी परिचय को रीसेट करें ताकि वह अगली बार संबंधित अनुभाग खोलने पर दिखाई दे।':'Reset a guide to see it the next time you open its section.'}</Text>
           <Pressable accessibilityRole="button" accessibilityState={{disabled:walkthroughSaving}} disabled={walkthroughSaving} onPress={() => void resetWalkthrough('reader')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पढ़ने का परिचय रीसेट करें':'Reset reading walkthrough'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पूरी स्क्रीन पर पढ़ने के लिए पिंच करना सीखें।':'Learn the full-screen reading gestures.'}</Text></View><Text style={styles.settingsChevron}>↻</Text></Pressable>
@@ -1562,16 +1595,22 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       <SafeAreaView edges={['left','bottom']} style={{width:Math.min(320,width*0.34),backgroundColor:colors.white,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.line}}>
         <TabSafeAreaView edges={{top:true}} style={{flex:1}}>
         <ScrollView contentContainerStyle={{paddingHorizontal:12,paddingTop:16,paddingBottom:24}}>
-          {items.filter(item => item.page !== 'account' || accountEnabled).map(item => <Pressable key={item.page} accessibilityRole="button" accessibilityState={{selected:selectedPage===item.page}} onPress={() => {
+          <View style={{gap:8}}>
+          <Text accessibilityRole="header" style={{fontSize:22,fontWeight:'700',color:colors.ink,marginBottom:4}}>{profileTitle}</Text>
+          {profileCard}
+          {[items.slice(1,6),items.slice(6,8),items.slice(8)].map(group => <View key={group[0].page} style={profileGroupStyle}>
+            {group.map(item => <Pressable key={item.page} accessibilityRole="button" accessibilityState={{selected:selectedPage===item.page}} onPress={() => {
             if (selectedPage === item.page && currentPage === item.page) return;
             setSplitSettingsStack([item.page]);
           }} style={({pressed}) => ({minHeight:52,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:12,borderRadius:10,backgroundColor:selectedPage===item.page ? colors.line : 'transparent',opacity:pressed ? 0.65 : 1})}>
             {settingsIcon(item.page)}<Text style={{fontSize:16,fontWeight:selectedPage===item.page?'600':'400',color:colors.ink,flex:1}}>{item.label}</Text>
           </Pressable>)}
+          </View>)}
+          </View>
         </ScrollView>
         </TabSafeAreaView>
       </SafeAreaView>
-      <View style={{flex:1}}><SafeAreaView edges={['top']}><SectionHeader title={items.find(item => item.page===selectedPage)?.label ?? t('Settings')} colors={colors} action={musicControl}/></SafeAreaView>{renderSettingsPage(currentPage,true)}</View>
+      <View style={{flex:1}}><SafeAreaView edges={['top']}><SectionHeader title={items.find(item => item.page===selectedPage)?.label ?? profileTitle} colors={colors} action={musicControl}/></SafeAreaView>{renderSettingsPage(currentPage,true)}</View>
     </View>;
   };
   const chaptersContent = <View style={{flex:1,backgroundColor:colors.paper}}><FlatList<NavigationItem> data={chapterItems} keyExtractor={item => item.key} contentContainerStyle={{paddingHorizontal:28,paddingBottom:24}} contentInsetAdjustmentBehavior="automatic" renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => selectChapter(item.idx)} style={({pressed}) => [styles.row, pressed && {opacity:0.65}]}><View style={{flex:1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}><View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View><View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View></View>}</View></Pressable>}/></View>;
@@ -1671,7 +1710,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
             {id:'saved',title:t("Saved verses and notes")},
             {id:'images',title:appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'},
             {id:'shuffle',title:appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'},
-            {id:'settings',title:t('Settings')},
+            {id:'settings',title:profileTitle},
           ]}
           onOpenMenu={() => {cancelPendingLanguageTap(); setReaderMenuOpen(true);}} onCloseMenu={() => setReaderMenuOpen(false)}
           onPressAction={event => {
@@ -1809,7 +1848,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); savedFromReaderMenu.current=true; setScreen('saved'); router.push('/saved');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{t("Saved verses and notes")}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => openChapterImages(null)} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); shuffleChapterImages(activeBook,passages[index]?.chapter);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'}</Text><Text style={styles.settingsChevron}>↻</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); router.navigate('/settings');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{t("Settings")}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); router.navigate('/settings');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{profileTitle}</Text></Pressable>
       </View>
     </View>}
   </SafeAreaView>;
