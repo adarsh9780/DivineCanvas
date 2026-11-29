@@ -37,9 +37,13 @@ async function main() {
     { name: 'lock-screen pause', readerOpen: true, appActive: false, backgroundNarrationActive: false, remotePaused: true, plays: false },
     { name: 'return to the app after a lock-screen pause', readerOpen: true, appActive: true, backgroundNarrationActive: false, remotePaused: true, plays: false },
     { name: 'navigate away from the reader', readerOpen: false, appActive: true, backgroundNarrationActive: true, remotePaused: false, plays: false },
+    { name: 'app-wide music outside the reader', readerOpen: false, appActive: true, backgroundNarrationActive: false, remotePaused: false, appWide: true, plays: true },
+    { name: 'app-wide music stops when the app is backgrounded', readerOpen: false, appActive: false, backgroundNarrationActive: false, remotePaused: false, appWide: true, plays: false },
+    { name: 'app-wide music does not bypass a lock-screen pause', readerOpen: true, appActive: true, backgroundNarrationActive: true, remotePaused: true, appWide: true, plays: false },
+    { name: 'app-wide music can still accompany opted-in background narration', readerOpen: true, appActive: false, backgroundNarrationActive: true, remotePaused: false, appWide: true, plays: true },
   ];
-  for (const { name, readerOpen, appActive, backgroundNarrationActive, remotePaused, plays } of musicCases) {
-    assert.equal(shouldPlayReadingMusic(readerOpen, appActive, backgroundNarrationActive, remotePaused), plays, name);
+  for (const { name, readerOpen, appActive, backgroundNarrationActive, remotePaused, appWide, plays } of musicCases) {
+    assert.equal(shouldPlayReadingMusic(readerOpen, appActive, backgroundNarrationActive, remotePaused, appWide), plays, name);
   }
 
   await Promise.all([configureReadingAudio(true), configureReadingAudio(true), configureReadingAudio(false)]);

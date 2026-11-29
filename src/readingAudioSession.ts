@@ -24,8 +24,11 @@ export function shouldPlayReadingMusic(
   appActive: boolean,
   backgroundNarrationActive: boolean,
   pausedFromLockScreen: boolean,
+  playThroughoutApp = false,
 ): boolean {
-  return readerOpen && (appActive || backgroundNarrationActive) && !pausedFromLockScreen;
+  return !pausedFromLockScreen && (appActive
+    ? readerOpen || playThroughoutApp
+    : readerOpen && backgroundNarrationActive);
 }
 
 export function setReadingMusicVolume(player: AudioPlaylist, volume: number) {

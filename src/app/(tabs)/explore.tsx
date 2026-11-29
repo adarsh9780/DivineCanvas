@@ -4,14 +4,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAppLanguage } from '../../AppLanguage';
 import { useReaderSections } from '../../ReaderSections';
+import { SectionHeader } from '../../SectionHeader';
 import { palettes } from '../../readingAppearance';
 
 export default function ExploreTab() {
   const {appLanguage}=useAppLanguage();
-  const {colorTheme}=useReaderSections();
+  const {colorTheme,musicControl}=useReaderSections();
   const colors=palettes[colorTheme];
   const router=useRouter();
   return <SafeAreaView style={[styles.root,{backgroundColor:colors.paper}]} edges={['top','left','right']}>
+    <SectionHeader title={appLanguage==='hi'?'अन्वेषण':'Explore'} colors={colors} action={musicControl}/>
     <ScrollView contentContainerStyle={styles.content}>
       <Text style={[styles.intro,{color:colors.muted}]}>{appLanguage==='hi'?'चिंतन और खोज के लिए स्थान।':'A space for reflection and discovery.'}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={appLanguage==='hi'?'प्रश्नावली खोलें':'Open Prashnavali'} onPress={() => router.push({pathname:'/prashnavali',params:{theme:colorTheme}})} style={[styles.row,{borderColor:colors.line}]}>
