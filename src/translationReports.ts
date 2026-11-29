@@ -32,20 +32,26 @@ export const CREATE_REPORT_QUEUE = `
 export async function queueTranslationReport(database: SQLiteDatabase, report: TranslationReport) {
   const message = report.message.trim();
   if (!message || message.length > REPORT_MAX_LENGTH) throw new Error('Invalid report length');
-  await database.runAsync(
-    'INSERT INTO translation_report_queue (id, payload) VALUES (lower(hex(randomblob(16))), ?)',
+  const row = await database.getFirstAsync<{ id: string }>(
+    'INSERT INTO translation_report_queue (id, payload) VALUES (lower(hex(randomblob(16))), ?) RETURNING id',
     JSON.stringify({ ...report, message }),
   );
+  if (!row) throw new Error('Could not save report');
+  return row.id;
 }
 
 let flushing = false;
-export async function flushTranslationReports(database: SQLiteDatabase) {
-  if (!translationReportsURL || !project || flushing) return;
+export async function flushTranslationReports(database: SQLiteDatabase, reportId?: string): Promise<'sent' | 'queued' | 'rejected'> {
+  if (!translationReportsURL || !project || flushing) return 'queued';
   flushing = true;
   try {
-    const batch = await database.getAllAsync<{ id: string; payload: string }>(
-      'SELECT id, payload FROM translation_report_queue WHERE rejected = 0 ORDER BY rowid LIMIT 10',
-    );
+    const batch = reportId
+      ? await database.getAllAsync<{ id: string; payload: string }>(
+        'SELECT id, payload FROM translation_report_queue WHERE id = ? AND rejected = 0', reportId,
+      )
+      : await database.getAllAsync<{ id: string; payload: string }>(
+        'SELECT id, payload FROM translation_report_queue WHERE rejected = 0 ORDER BY rowid LIMIT 10',
+      );
     for (const { id, payload } of batch) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
@@ -59,8 +65,10 @@ export async function flushTranslationReports(database: SQLiteDatabase) {
         const error = response.status === 409 ? await response.json() : null;
         if (response.ok || error?.type === 'row_already_exists' || error?.type === 'document_already_exists') {
           await database.runAsync('DELETE FROM translation_report_queue WHERE id = ?', id);
+          if (reportId) return 'sent';
         } else if (response.status === 400 && (await response.json()).type === 'row_invalid_structure') {
           await database.runAsync('UPDATE translation_report_queue SET rejected = 1 WHERE id = ?', id);
+          if (reportId) return 'rejected';
         } else {
           break;
         }
@@ -73,4 +81,5 @@ export async function flushTranslationReports(database: SQLiteDatabase) {
   } finally {
     flushing = false;
   }
+  return 'queued';
 }

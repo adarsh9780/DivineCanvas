@@ -753,11 +753,19 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     const database = db.current;
     if (!database || !reportTarget) throw new Error('Report storage unavailable');
     const { bookId, passageId, language, edition } = reportTarget;
-    await queueTranslationReport(database, { bookId, passageId, language, edition, message });
+    const reportId = await queueTranslationReport(database, { bookId, passageId, language, edition, message });
+    const result = await flushTranslationReports(database, reportId).catch(() => 'queued');
     setReportTarget(null);
-    Alert.alert(appLanguage === 'hi' ? 'रिपोर्ट सहेजी गई' : 'Report saved',
-      appLanguage === 'hi' ? 'इंटरनेट उपलब्ध होने पर इसे भेज दिया जाएगा।' : 'We’ll send it when a connection is available.');
-    void flushTranslationReports(database).catch(console.warn);
+    const hindi = appLanguage === 'hi';
+    if (result === 'sent') {
+      Alert.alert(hindi ? 'रिपोर्ट भेज दी गई' : 'Report sent');
+    } else if (result === 'rejected') {
+      Alert.alert(hindi ? 'रिपोर्ट नहीं भेजी जा सकी' : 'Report couldn’t be sent',
+        hindi ? 'रिपोर्ट इस डिवाइस पर सहेजी गई है।' : 'The report is saved on this device.');
+    } else {
+      Alert.alert(hindi ? 'रिपोर्ट सहेजी गई' : 'Report saved',
+        hindi ? 'ऐप खुला रहने पर हम फिर से भेजने की कोशिश करेंगे।' : 'We’ll try again while the app is open.');
+    }
   }
 
   function openNote(id:string) {setEditing(id); router.push('/note-editor');}
