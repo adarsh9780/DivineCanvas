@@ -106,7 +106,7 @@ These are discussion ideas, not implemented or finalized. The longer-term goal i
 ### Ship together: Optional accounts and reading sync
 
 - [ ] Start with email-code sign-in. Keep guest reading available and reading history on-device until the reader enables sync.
-- [ ] Sync reading position, history, and passages read. Define offline retries, cross-device conflicts, and account deletion before release.
+- [ ] Sync reading position, history, and passages read. Keep existing local saves and coalesce changed cloud progress into one upload at most every five minutes. Retry unsent changes after reconnection and skip uploads when nothing changed. Define cross-device conflicts and account deletion before release.
 - [ ] Evaluate Appwrite Cloud for the shared database, functions, and email delivery. Add Apple and Google sign-in in a later release.
 
 ## Accounts and understanding adoption — proposal, November 2026

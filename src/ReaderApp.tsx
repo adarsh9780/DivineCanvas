@@ -29,6 +29,8 @@ import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
+import { TranslationReportSheet } from './TranslationReportSheet';
+import { CREATE_REPORT_QUEUE, flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, musicUri, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
 import { MusicReorderRow } from './MusicReorderRow';
@@ -182,6 +184,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   }
   function finishPinch(event:GestureResponderEvent) {if (event.nativeEvent.touches.length<2) {pinch.current=null; setPinching(false);}}
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
   const savedFromReaderMenu = useRef(false);
   const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setReaderMenuOpen]);
   const settingsScrollPositions = useRef<Record<string,number>>({});
@@ -461,7 +464,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         await database.runAsync("UPDATE settings SET value = 'sa' WHERE key = 'language' AND value = 'hi'");
         await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('gita-trust-migrated', '1')");
       }
-      await database.execAsync(MIGRATE_NOTES_SQL);
+      await database.execAsync(MIGRATE_NOTES_SQL + CREATE_REPORT_QUEUE);
       const rows = await database.getAllAsync<{id: string; note: string}>('SELECT id, note FROM saves');
       const noteRows = await database.getAllAsync<{id:string;note:string}>('SELECT id, note FROM verse_notes');
       setSaved(Object.fromEntries(rows.map(row => [row.id, row.note])));
@@ -731,6 +734,32 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     } catch {Alert.alert(t("Could not save"),t("Please try again."));}
     finally {pendingLikes.current.delete(p.id);}
   }
+  useEffect(() => {
+    const database = db.current;
+    if (!ready || !appActive || !translationReportsEnabled || !database) return;
+    const flush = () => void flushTranslationReports(database).catch(console.warn);
+    flush();
+    const timer = setInterval(flush, 60_000);
+    return () => clearInterval(timer);
+  }, [ready, appActive]);
+
+  function openTranslationReport() {
+    const edition = bookDownloads[activeBook.id]?.sha256;
+    if (!edition || !currentPassage || !currentText?.[language]) return;
+    setReportTarget({ bookId: activeBook.id, passageId: currentPassage.id, language, edition, reference: `${t(activeBook.title)} · ${currentPassage.chapterTitle} · ${currentPassage.label}` });
+  }
+
+  async function sendTranslationReport(message: string) {
+    const database = db.current;
+    if (!database || !reportTarget) throw new Error('Report storage unavailable');
+    const { bookId, passageId, language, edition } = reportTarget;
+    await queueTranslationReport(database, { bookId, passageId, language, edition, message });
+    setReportTarget(null);
+    Alert.alert(appLanguage === 'hi' ? 'रिपोर्ट सहेजी गई' : 'Report saved',
+      appLanguage === 'hi' ? 'इंटरनेट उपलब्ध होने पर इसे भेज दिया जाएगा।' : 'We’ll send it when a connection is available.');
+    void flushTranslationReports(database).catch(console.warn);
+  }
+
   function openNote(id:string) {setEditing(id); router.push('/note-editor');}
   async function saveNote(note:string):Promise<boolean> {
     if (!editing || !db.current) return false;
@@ -1146,7 +1175,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   }, []);
 
   useEffect(() => {
-    if (walkthroughVisible || !ready || !textReady || !autoScrollEnabled || readAloud || !appActive || screen !== 'read' || !isBooksActive || readerMenuOpen || editing !== null || dictionaryWord !== null || sharingId !== null || selectedWord !== null || narrating || touchingReader || (index >= passages.length - 1 && !continuationPending)) return;
+    if (walkthroughVisible || !ready || !textReady || !autoScrollEnabled || readAloud || !appActive || screen !== 'read' || !isBooksActive || readerMenuOpen || reportTarget !== null || editing !== null || dictionaryWord !== null || sharingId !== null || selectedWord !== null || narrating || touchingReader || (index >= passages.length - 1 && !continuationPending)) return;
     const timer = setTimeout(() => {
       if (continuationNavigator.current?.advance()) return;
       const next = index + 1;
@@ -1155,7 +1184,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       rememberPosition(next);
     }, autoScrollSeconds * 1000);
     return () => clearTimeout(timer);
-  }, [walkthroughVisible, ready, autoScrollEnabled, readAloud, autoScrollSeconds, appActive, screen, isBooksActive, readerMenuOpen, editing, dictionaryWord, sharingId, selectedWord, narrating, touchingReader, index, interactionCount, rememberPosition, passages.length, textReady, continuationPending]);
+  }, [walkthroughVisible, ready, autoScrollEnabled, readAloud, autoScrollSeconds, appActive, screen, isBooksActive, readerMenuOpen, reportTarget, editing, dictionaryWord, sharingId, selectedWord, narrating, touchingReader, index, interactionCount, rememberPosition, passages.length, textReady, continuationPending]);
 
   function jump(i: number) { if (i < 0) return; pendingChapterJump.current=i; rememberPosition(i); setScreen('read'); router.back(); }
   function selectChapter(i:number) {
@@ -1247,7 +1276,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages[index]?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
   const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
   const autoScrollFinished = index >= passages.length - 1 && !continuationPending;
-  const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive && screen === 'read' && isBooksActive && !readerMenuOpen && editing === null && dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
+  const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive && screen === 'read' && isBooksActive && !readerMenuOpen && reportTarget === null && editing === null && dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
     language:{ios:'globe',android:'language'}, reading:{ios:'book',android:'menu_book'},
@@ -1596,6 +1625,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
           actions={[
             {id:'like',title:Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse'),state:Object.hasOwn(saved,currentPassage.id)?'on':'off'},
             {id:'note',title:notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')},
+            ...(translationReportsEnabled && currentText?.[language] ? [{ id:'report', title:appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue' }] : []),
             {id:'saved',title:t("Saved verses and notes")},
             {id:'images',title:appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'},
             {id:'shuffle',title:appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'},
@@ -1606,6 +1636,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
             setReaderMenuOpen(false);
             if (event.nativeEvent.event==='like') void toggle(currentPassage);
             else if (event.nativeEvent.event==='note') openNote(currentPassage.id);
+            else if (event.nativeEvent.event==='report') openTranslationReport();
             else if (event.nativeEvent.event==='saved') {savedFromReaderMenu.current=false; setScreen('saved'); router.push('/saved');}
             else if (event.nativeEvent.event==='images') openChapterImages(null);
             else if (event.nativeEvent.event==='shuffle') shuffleChapterImages(activeBook,passages[index]?.chapter);
@@ -1719,11 +1750,19 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         <Pressable accessibilityRole="button" disabled={narrationUnavailable} onPress={() => {setWebAudioMenuOpen(false); toggleReaderNarration();}} style={styles.settingsListRow}><Text style={styles.readerMenuItem}>{narrationActionLabel}</Text></Pressable>
       </View>
     </View>}
+    {view === 'read' && isBooksActive && reportTarget && <TranslationReportSheet
+      reference={reportTarget.reference}
+      colors={colors}
+      hindi={appLanguage === 'hi'}
+      onClose={() => setReportTarget(null)}
+      onSend={sendTranslationReport}
+    />}
     {Platform.OS==='web' && readerMenuOpen && <View style={styles.readerMenuOverlay}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("Close book menu")} onPress={() => setReaderMenuOpen(false)} style={styles.readerMenuBackdrop}/>
       <View style={styles.sheet}>
         <Text accessibilityRole="header" style={styles.readerMenuTitle}>{t(activeBook.title)}</Text>
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); void toggle(currentPassage);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse')}</Text></Pressable>
+        {translationReportsEnabled && currentText?.[language] && <Pressable accessibilityRole="button" onPress={() => { setReaderMenuOpen(false); openTranslationReport(); }} style={styles.settingsListRow}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue'}</Text></Pressable>}
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); openNote(currentPassage.id);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); savedFromReaderMenu.current=true; setScreen('saved'); router.push('/saved');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{t("Saved verses and notes")}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => openChapterImages(null)} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text></Pressable>
