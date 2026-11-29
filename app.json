@@ -8,13 +8,13 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.adarsh9780.divinecanvas",
+      "bundleIdentifier": "com.divinecanvas.app",
       "appleTeamId": "537J76G29W",
       "buildNumber": "1"
     },
     "android": {
       "predictiveBackGestureEnabled": false,
-      "package": "com.adarsh9780.divinecanvas",
+      "package": "com.divinecanvas.app",
       "versionCode": 1
     },
     "web": {
