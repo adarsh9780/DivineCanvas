@@ -95,6 +95,20 @@ These are discussion ideas, not implemented or finalized. The longer-term goal i
 - Keep scriptural verses distinct from separately authored thoughts, review attribution and accuracy, and verify rights for every source.
 
 
+## Backend roadmap
+
+### Ship together: Verse reporting and editorial review
+
+- [ ] Add **Report a translation issue** to each verse menu. Prefill the stable book and passage IDs, language, and translation version. Let readers describe the issue and optionally suggest a correction.
+- [ ] Let guests submit reports. Queue submissions while offline, deduplicate retries, and rate-limit the submission endpoint. Keep reports in a private review queue.
+- [ ] Review corrections against the source text and publish approved changes in a versioned downloadable edition.
+
+### Ship together: Optional accounts and reading sync
+
+- [ ] Start with email-code sign-in. Keep guest reading available and reading history on-device until the reader enables sync.
+- [ ] Sync reading position, history, and passages read. Define offline retries, cross-device conflicts, and account deletion before release.
+- [ ] Evaluate Appwrite Cloud for the shared database, functions, and email delivery. Add Apple and Google sign-in in a later release.
+
 ## Accounts and understanding adoption — proposal, November 2026
 
 The owner wants to understand who is downloading DivineCanvas and is considering login. The app is intended to stay free and ad-free for now. This is a proposal for investigation, not an implemented login, analytics system, privacy policy or change to the offline reader.
