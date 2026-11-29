@@ -29,6 +29,8 @@ import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
+import { AccountSettings } from './AccountSettings';
+import { accountEnabled } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { CREATE_REPORT_QUEUE, flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, musicUri, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
@@ -1287,6 +1289,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive && screen === 'read' && isBooksActive && !readerMenuOpen && reportTarget === null && editing === null && dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
+    account:{ios:'person.crop.circle',android:'account_circle'},
     language:{ios:'globe',android:'language'}, reading:{ios:'book',android:'menu_book'},
     appearance:{ios:'paintpalette',android:'palette'}, playback:{ios:'play.circle',android:'play_circle'},
     music:{ios:'music.note',android:'music_note'}, dictionary:{ios:'character.book.closed',android:'dictionary'},
@@ -1299,7 +1302,13 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
           {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
         </View>}
-        {settingsPage === 'menu' ? <ScrollView {...settingsScrollProps('menu')} contentContainerStyle={styles.settingsList}>
+        {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
+          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'}/>}
+        </ScrollView> : settingsPage === 'menu' ? <ScrollView {...settingsScrollProps('menu')} contentContainerStyle={styles.settingsList}>
+          {accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
+            {settingsIcon('account')}
+            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'खाता':'Account'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ईमेल कोड से साइन इन करें':'Sign in with an email code'}</Text></View>
+          </Pressable>}
           <Pressable accessibilityRole="button" accessibilityLabel={t("App language")} onPress={() => openSettingsPage('language')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
             {settingsIcon('language')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App language")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the language used in menus and settings.")}</Text></View>
           </Pressable>
@@ -1526,6 +1535,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     const currentPage = splitSettingsStack[splitSettingsStack.length-1] ?? 'language';
     const selectedPage = currentPage === 'chapter-images' || currentPage === 'chapter-select' ? 'reading' : currentPage;
     const items = [
+      {page:'account', label:appLanguage==='hi'?'खाता':'Account', icon:'person.crop.circle'},
       {page:'language', label:t('App language'), icon:'globe'},
       {page:'reading', label:t('Reading customisation'), icon:'book'},
       {page:'appearance', label:t('App appearance'), icon:'paintpalette'},
@@ -1541,7 +1551,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       <SafeAreaView edges={['left','bottom']} style={{width:Math.min(320,width*0.34),backgroundColor:colors.white,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.line}}>
         <TabSafeAreaView edges={{top:true}} style={{flex:1}}>
         <ScrollView contentContainerStyle={{paddingHorizontal:12,paddingTop:16,paddingBottom:24}}>
-          {items.map(item => <Pressable key={item.page} accessibilityRole="button" accessibilityState={{selected:selectedPage===item.page}} onPress={() => {
+          {items.filter(item => item.page !== 'account' || accountEnabled).map(item => <Pressable key={item.page} accessibilityRole="button" accessibilityState={{selected:selectedPage===item.page}} onPress={() => {
             if (selectedPage === item.page && currentPage === item.page) return;
             setSplitSettingsStack([item.page]);
           }} style={({pressed}) => ({minHeight:52,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:12,borderRadius:10,backgroundColor:selectedPage===item.page ? colors.line : 'transparent',opacity:pressed ? 0.65 : 1})}>

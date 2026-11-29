@@ -40,7 +40,8 @@
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": true
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": "divinecanvas",
     "extra": {
