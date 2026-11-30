@@ -1,6 +1,7 @@
 import type { ImageSourcePropType } from 'react-native';
 // Preview dataset: Hansi Gita Bhawan Trust, https://gitabhawan.org.in/gita/research
 import book from './data/gita-manifest.json';
+import { hindiBookPreview } from './hindiBookPreview';
 import itihasaManifest from './data/itihasa-manifest.json';
 export type ReadingLanguage = 'en' | 'hi' | 'sa';
 export type Passage = { id: string; chapter: number; chapterTitle: string; label: string; en: string; hi: string; sa: string };
@@ -34,8 +35,9 @@ export const GITA_BOOK_ID = 'gita-hansi';
 type ItihasaChapter = {number:number; title:string; detail:string; idPrefix:string; start:number; count:number};
 function itihasaBook(name: 'ramayana'|'mahabharata', title:string, cover:ImageSourcePropType, manifest:{chapters:ItihasaChapter[]}): Book {
   let cached: Passage[] | undefined;
+  const id = `itihasa-${name}`;
   return {
-    id:`itihasa-${name}`, title, shortTitle:title, cover, languages:['en','sa'], progressUnit:'passage', chapters:manifest.chapters,
+    id, title, shortTitle:title, cover, languages:hindiBookPreview[id] ? ['en','hi','sa'] : ['en','sa'], progressUnit:'passage', chapters:manifest.chapters,
     get passages() {
       // Only lightweight navigation metadata lives here; text is read from SQLite on demand.
       if (!cached) cached = manifest.chapters.flatMap(chapter => Array.from({length:chapter.count}, (_, i) => ({
