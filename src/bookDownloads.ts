@@ -1,52 +1,172 @@
+import { editionURL, parseCatalog, parseEdition, catalogURL, type BookEdition } from './bookCatalog';
 import { hindiBookPreview } from './hindiBookPreview';
 import { transferFraction } from './downloadProgress';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import * as SQLite from 'expo-sqlite';
+import type { Book } from './book';
+import initialCatalog from './data/book-catalog-v1.json';
 
-const release = 'https://github.com/adarsh9780/DivineCanvas/releases/download/book-data-v1';
-export const bookDownloads: Record<string,{name:string; bytes:number; sha256:string}> = {
-  'gita-hansi':{name:'gita.db',bytes:610304,sha256:'e433cd9eb4ab629a29655afdcf771d256fee7d73d66adbcdf2eb67cc21547462'},
-  'itihasa-ramayana':{name:'ramayana.db',bytes:11390976,sha256:'904cf19b4d239d8fc35fc149707a64017fe7991937f162e63486472abf376e98'},
-  'itihasa-mahabharata':{name:'mahabharata.db',bytes:42913792,sha256:'0602b5f8fb485db0f89ff27a32110f6731fa24617ee67708170fa9669e7868e5'},
-  ...Object.fromEntries(Object.entries(hindiBookPreview).filter((entry): entry is [string, NonNullable<typeof entry[1]>] => !!entry[1])),
-};
+const initial = Object.fromEntries(parseCatalog(initialCatalog).map(edition => [edition.id, edition]));
 const folder = () => new Directory(Paths.document, 'downloaded-books-v1');
-export function bookDownloaded(id:string):boolean { return Platform.OS !== 'web' && !!bookDownloads[id] && new File(folder(),bookDownloads[id].name).exists; }
-export async function downloadBook(id:string, onProgress:(value:number)=>void):Promise<void> {
-  const spec=bookDownloads[id]; if (!spec) throw new Error('Unknown book.');
-  if (Platform.OS === 'web') throw new Error('Book downloads are currently available in the iPhone and Android apps.');
-  const directory=folder(); directory.create({idempotent:true,intermediates:true});
-  const preview = hindiBookPreview[id];
-  if (preview) {
-    const stagedName = `${spec.name}.partial`;
-    const staged = new File(directory, stagedName);
-    try {
-      await SQLite.importDatabaseFromAssetAsync(stagedName, {assetId:preview.assetId, forceOverwrite:true}, directory.uri);
-      if (staged.size !== spec.bytes || await staged.digest('SHA-256') !== spec.sha256) throw new Error('The preview book could not be verified.');
-      const target = new File(directory, spec.name);
-      if (target.exists) target.delete();
-      staged.move(target);
-      onProgress(1);
-      return;
-    } finally {
-      const partial = new File(directory, stagedName);
-      if (partial.exists) partial.delete();
-    }
-  }
-  const staging=new File(directory,`${spec.name}.partial`); const target=new File(directory,spec.name);
-  if (staging.exists) staging.delete();
+const editionsFolder = () => new Directory(folder(), 'editions');
+const bookFolder = (id:string) => new Directory(editionsFolder(), id);
+
+export async function fetchBookCatalog(): Promise<BookEdition[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const task=File.createDownloadTask(`${release}/${spec.name}`,staging,{onProgress:({bytesWritten,totalBytes})=>onProgress(transferFraction(bytesWritten,totalBytes,spec.bytes))});
-    const file=await task.downloadAsync();
-    if (!file || file.size !== spec.bytes || await file.digest('SHA-256') !== spec.sha256) throw new Error('The download could not be verified. Please try again.');
-    if (target.exists) target.delete();
-    await file.move(target);
-  } finally { const partial=new File(directory,`${spec.name}.partial`); if (partial.exists) partial.delete(); }
+    const response = await fetch(catalogURL, {signal:controller.signal, headers:{'Cache-Control':'no-cache'}});
+    if (!response.ok) throw Error('Could not check for book updates.');
+    return parseCatalog(await response.json());
+  } finally { clearTimeout(timer); }
 }
+
+function bundledEdition(id:string) {
+  const base = initial[id];
+  const preview = hindiBookPreview[id];
+  if (!preview || !base) return;
+  return {...base, bytes:preview.bytes, sha256:preview.sha256,
+    notes:'Hindi translation preview.', languages:['en','hi','sa'] as const};
+}
+
+export function defaultBookEdition(id:string): BookEdition | undefined {
+  const bundled = bundledEdition(id);
+  return bundled ? {...bundled, languages:[...bundled.languages]} : initial[id];
+}
+
+export const isBundledBookEdition = (edition:BookEdition) => hindiBookPreview[edition.id]?.sha256 === edition.sha256;
+
+type Installed = {edition:BookEdition; file:File; versionFolder?:Directory};
+
+function versionFolders(id:string): Directory[] {
+  const directory = bookFolder(id);
+  return directory.exists ? directory.list().filter((item): item is Directory =>
+    item instanceof Directory && /^v[1-9][0-9]*-[a-f0-9]{12}$/.test(item.name)) : [];
+}
+
+function readInstalled(directory:Directory, id:string): Installed | undefined {
+  try {
+    const edition = parseEdition(JSON.parse(new File(directory,'edition.json').textSync()));
+    const file = new File(directory,'book.db');
+    if (edition?.id === id && directory.name === versionName(edition) && file.size === edition.bytes)
+      return {edition,file,versionFolder:directory};
+  } catch { /* Ignore incomplete or invalid local metadata. */ }
+}
+
+const versionName = (edition:BookEdition) => `v${edition.version}-${edition.sha256.slice(0,12)}`;
+
+function installedBook(id:string): Installed | undefined {
+  if (Platform.OS === 'web') return;
+  const versions = versionFolders(id).map(directory => readInstalled(directory, id))
+    .filter((item): item is Installed => !!item).sort((a,b) => b.edition.version - a.edition.version);
+  if (versions.length) return versions[0];
+  const bundled = bundledEdition(id);
+  if (bundled) {
+    const file = new File(folder(),hindiBookPreview[id]!.name);
+    if (file.size === bundled.bytes) return {edition:{...bundled, languages:[...bundled.languages]},file};
+  }
+  const edition = initial[id];
+  if (edition) {
+    const file = new File(folder(),edition.asset);
+    if (file.size === edition.bytes) return {edition,file};
+  }
+}
+
+export function installedBookEditions(): BookEdition[] {
+  if (Platform.OS === 'web') return [];
+  const root = editionsFolder();
+  const ids = new Set(Object.keys(initial));
+  if (root.exists) for (const entry of root.list()) {
+    if (entry instanceof Directory && /^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.name)) ids.add(entry.name);
+  }
+  return [...ids].flatMap(id => { const current = installedBook(id); return current ? [current.edition] : []; });
+}
+
+function cleanup(target: File | Directory | undefined) {
+  try { if (target?.exists) target.delete(); } catch (error) { console.warn('Could not clean up book storage', error); }
+}
+
+function checkCancellation(signal:AbortSignal) {
+  if (signal.aborted) throw Error('Book download canceled.');
+}
+
+async function validateBook(staging:Directory, book:Book, edition:BookEdition, signal:AbortSignal) {
+  const database = await SQLite.openDatabaseAsync('book.db', {useNewConnection:true}, staging.uri);
+  try {
+    const empty = edition.languages.map(lang => `COALESCE(length(trim(${lang})), 0) = 0`).join(' OR ');
+    const result = await database.getFirstAsync<{count:number; missing:number}>(
+      `SELECT count(*) AS count, count(CASE WHEN ${empty} THEN 1 END) AS missing FROM passages`,
+    );
+    const expected = book.passages;
+    if (result?.count !== expected.length || result.missing) throw Error('The book has an incompatible passage count or missing text.');
+    const pageSize = 1000;
+    for (let position = 0; position < expected.length; position += pageSize) {
+      checkCancellation(signal);
+      const rows = await database.getAllAsync<{position:number; id:string}>(
+        'SELECT position, id FROM passages WHERE position >= ? AND position < ? ORDER BY position',
+        position, position + pageSize,
+      );
+      if (rows.length !== Math.min(pageSize, expected.length - position) ||
+        rows.some((row, i) => row.position !== position + i || expected[row.position]?.id !== row.id))
+        throw Error('The book has incompatible passage IDs.');
+    }
+  } finally { await database.closeAsync(); }
+}
+
+export async function downloadBook(book:Book, edition:BookEdition, onProgress:(value:number)=>void, signal:AbortSignal):Promise<void> {
+  if (Platform.OS === 'web') throw Error('Book downloads are only available in the mobile app.');
+  const previous = installedBook(book.id);
+  if (previous?.edition.chapters && !initial[book.id]) {
+    const old = previous.edition.chapters;
+    if (old.length !== edition.chapters?.length || old.some((c, i) => {
+      const next = edition.chapters?.[i];
+      return !next || c.number !== next.number || c.idPrefix !== next.idPrefix || c.start !== next.start || c.count !== next.count;
+    })) throw Error('This update changes existing passage IDs.');
+  }
+  const parent = bookFolder(book.id);
+  parent.create({idempotent:true,intermediates:true});
+  const stagingName = 'incoming';
+  const staging = new Directory(parent,stagingName);
+  const target = new Directory(parent,versionName(edition));
+  cleanup(staging);
+  staging.create();
+  const file = new File(staging,'book.db');
+  try {
+    const preview = hindiBookPreview[book.id];
+    if (preview?.sha256 === edition.sha256) {
+      await SQLite.importDatabaseFromAssetAsync(file.name, {assetId:preview.assetId}, staging.uri);
+    } else {
+      const task = File.createDownloadTask(editionURL(edition),file,{signal,onProgress:({bytesWritten,totalBytes}) =>
+        onProgress(transferFraction(bytesWritten,totalBytes,edition.bytes))});
+      if (!await task.downloadAsync()) throw Error('Could not download this book.');
+    }
+    checkCancellation(signal);
+    if (file.size !== edition.bytes || await file.digest('SHA-256') !== edition.sha256) throw Error('The book download could not be verified.');
+    await validateBook(staging,book,edition,signal);
+    await new File(staging,'edition.json').write(JSON.stringify(edition));
+    checkCancellation(signal);
+    if (target.exists && !readInstalled(target,book.id)) target.delete();
+    if (!target.exists) await staging.move(target);
+    if (previous && previous.versionFolder?.uri !== target.uri) cleanup(previous.versionFolder ?? previous.file);
+    onProgress(1);
+  } finally {
+    // The destination is committed only after the awaited move. Cleanup must never mask the original error.
+    cleanup(new Directory(parent,stagingName));
+  }
+}
+
 export async function openBookDatabase(id:string):Promise<SQLite.SQLiteDatabase> {
-  const spec=bookDownloads[id];
-  if (!spec || !bookDownloaded(id)) throw new Error('Download this book to read it offline.');
-  return SQLite.openDatabaseAsync(spec.name, {useNewConnection:true}, folder().uri);
+  const local = installedBook(id);
+  if (!local) throw Error('Download this book to read it offline.');
+  return SQLite.openDatabaseAsync(local.file.name, {useNewConnection:true}, local.file.parentDirectory.uri);
 }
-export function removeBookFile(id:string):void { const spec=bookDownloads[id]; if (spec) {const file=new File(folder(),spec.name); if (file.exists) file.delete();} }
+
+export function removeBookFile(id:string):void {
+  for (const directory of versionFolders(id)) directory.delete();
+  const names = [initial[id]?.asset, hindiBookPreview[id]?.name];
+  for (const name of names) if (name) {
+    const file = new File(folder(),name);
+    if (file.exists) file.delete();
+  }
+}

@@ -6,7 +6,7 @@ import itihasaManifest from './data/itihasa-manifest.json';
 export type ReadingLanguage = 'en' | 'hi' | 'sa';
 export type Passage = { id: string; chapter: number; chapterTitle: string; label: string; en: string; hi: string; sa: string };
 export type Chapter = {number: number; title: string; detail?:string};
-export type Book = { id: string; title: string; shortTitle: string; cover: ImageSourcePropType; languages: readonly ReadingLanguage[]; progressUnit:'verse'|'passage'; passages: Passage[]; chapters: Chapter[] };
+export type Book = { id: string; title: string; shortTitle: string; cover: ImageSourcePropType | undefined; languages: readonly ReadingLanguage[]; progressUnit:'verse'|'passage'; passages: Passage[]; chapters: Chapter[] };
 const titles = new Map(book.chapters.map(chapter => [chapter.n, chapter.english]));
 export const passages: Passage[] = book.verses.map(p => ({
   id: `gita-hansi:${p.chapter}:${p.verse}`,
@@ -52,3 +52,26 @@ export const books: Book[] = [
   itihasaBook('ramayana', 'Ramayana', require('../assets/books/ramayana/cover.jpg'), itihasaManifest.ramayana),
   itihasaBook('mahabharata', 'Mahabharata', require('../assets/books/mahabharata/cover.jpg'), itihasaManifest.mahabharata),
 ];
+
+export function catalogBook(edition: import('./bookCatalog').BookEdition): Book | undefined {
+  const existing = books.find(book => book.id === edition.id);
+  if (existing) {
+    return {
+      id:existing.id, title:existing.title, shortTitle:existing.shortTitle, cover:existing.cover,
+      languages:edition.languages, progressUnit:existing.progressUnit, chapters:existing.chapters,
+      get passages() { return existing.passages; },
+    };
+  }
+  if (!edition.chapters) return;
+  const {id, title, languages, chapters} = edition;
+  let cached: Passage[] | undefined;
+  return {
+    id, title, shortTitle:title, cover:undefined, languages, progressUnit:'passage', chapters,
+    get passages() {
+      return cached ??= chapters.flatMap(chapter => Array.from({length:chapter.count}, (_, i) => ({
+        id:`${chapter.idPrefix}:${i+1}`, chapter:chapter.number, chapterTitle:chapter.title,
+        label:`PASSAGE ${i+1}`, en:'', hi:'', sa:'',
+      })));
+    },
+  };
+}

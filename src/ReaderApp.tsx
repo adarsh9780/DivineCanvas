@@ -52,9 +52,10 @@ import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
-import { bookDownloads, bookDownloaded, downloadBook, openBookDatabase, removeBookFile } from './bookDownloads';
-import { books, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
-import { CHAPTER_POSITION_PREFIX, chapterPositionPrefix, chapterPositionKey, bookPositionKey, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies, SAVE_POSITION_SQL } from './readingProgress';
+import { defaultBookEdition, downloadBook, fetchBookCatalog, installedBookEditions, isBundledBookEdition, openBookDatabase, removeBookFile } from './bookDownloads';
+import type { BookEdition } from './bookCatalog';
+import { books as builtInBooks, catalogBook, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
+import { CHAPTER_POSITION_PREFIX, chapterPositionKey, bookPositionKey, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies, SAVE_POSITION_SQL } from './readingProgress';
 
 import { backgrounds, backgroundLabels, palettes, fontSizes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
 
@@ -187,6 +188,58 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const bookImages = useMemo(() => [...gitaImages, ...uploadedImages.map(image => ({id:image.id, source:{uri:new File(Paths.document, 'book-backgrounds', image.filename).uri}, thumbnail:{uri:new File(Paths.document, 'book-backgrounds', image.thumbFilename ?? image.filename).uri}}))], [uploadedImages]);
   const [screen, setScreen] = useState<Screen>('books');
+  const [installedEditions, setInstalledEditions] = useState(installedBookEditions);
+  const [remoteEditions, setRemoteEditions] = useState<BookEdition[]>([]);
+  const installedBooks = useMemo(() => Object.fromEntries(installedEditions.map(edition => [edition.id, edition])), [installedEditions]);
+  const availableBooks = useMemo(() => Object.fromEntries(remoteEditions.map(edition => [edition.id, edition])), [remoteEditions]);
+  const books = useMemo(() => {
+    const result = new Map(builtInBooks.map(book => [book.id, book]));
+    for (const edition of remoteEditions) {
+      if (result.has(edition.id)) continue;
+      const book = catalogBook(edition);
+      if (book) result.set(book.id, book);
+    }
+    for (const edition of installedEditions) {
+      const book = catalogBook(edition);
+      if (book) result.set(book.id, book);
+    }
+    return [...result.values()];
+  }, [installedEditions, remoteEditions]);
+  const startupBooks = useRef(books);
+  const [checkingBooks, setCheckingBooks] = useState(false);
+  const [bookCheckStatus, setBookCheckStatus] = useState<'current'|'failed'|'available'|null>(null);
+  const bookCheck = useRef({pending:false, checked:0});
+  const checkBookCatalog = useCallback(async (manual = false) => {
+    const check = bookCheck.current;
+    if (Platform.OS === 'web' || check.pending || (!manual && Date.now() - check.checked < 5 * 60_000)) return;
+    check.pending = true;
+    check.checked = Date.now();
+    setCheckingBooks(true);
+    setBookCheckStatus(null);
+    try {
+      const catalog = (await fetchBookCatalog()).filter(edition => builtInBooks.some(book => book.id === edition.id) || !!edition.chapters);
+      setRemoteEditions(catalog);
+      const local = new Map(installedBookEditions().map(edition => [edition.id, edition]));
+      if (manual) setBookCheckStatus(catalog.some(edition => {
+        const installed = local.get(edition.id);
+        return installed ? edition.version > installed.version : !builtInBooks.some(book => book.id === edition.id);
+      }) ? 'available' : 'current');
+    } catch { if (manual) setBookCheckStatus('failed'); }
+    finally { check.pending = false; setCheckingBooks(false); }
+  }, []);
+  useEffect(() => {
+    if (pathname !== '/' || screen !== 'books' || Platform.OS === 'web') return;
+    const timer = setTimeout(() => void checkBookCatalog(), 0);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') void checkBookCatalog(); });
+    return () => { clearTimeout(timer); listener.remove(); };
+  }, [pathname, screen, checkBookCatalog]);
+
+  function availableEdition(bookId:string): BookEdition | undefined {
+    const bundled = defaultBookEdition(bookId);
+    const remote = availableBooks[bookId];
+    return remote && (!bundled || remote.version > bundled.version) ? remote : bundled;
+  }
+
   const [immersive, setImmersive] = useState(false);
   const [defaultImmersive, setDefaultImmersive] = useState(false);
   function changeImmersive(value:boolean) {if (value===immersive) return; LayoutAnimation.easeInEaseOut(); setImmersive(value);}
@@ -388,8 +441,8 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const pendingLikes = useRef(new Set<string>());
   const [index, setIndex] = useState(0);
   const textDbs = useRef<Record<string,Promise<SQLite.SQLiteDatabase>>>({});
-  const [installedBooks, setInstalledBooks] = useState<Record<string,boolean>>(() => Object.fromEntries(books.map(b => [b.id, bookDownloaded(b.id)])));
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
+  const bookTransfer = useRef<AbortController | null>(null);
   const [bookDownload, setBookDownload] = useState<{id:string; progress:number} | null>(null);
   const [textWindow, setTextWindow] = useState<{bookId:string; rows:Record<number,{en:string;sa:string;hi:string}>}>({bookId:'',rows:{}});
   const [savedText, setSavedText] = useState<Record<string,{en:string;sa:string;hi:string}>>({});
@@ -501,28 +554,25 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
       if (!scopedMigration) {
         const oldPosition = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'position'");
         const oldChapters = await database.getAllAsync<{key: string; value: string}>('SELECT key, value FROM settings WHERE key LIKE ?', `${CHAPTER_POSITION_PREFIX}%`);
-        for (const row of legacyGitaPositionCopies(GITA_BOOK_ID, books[0].passages, oldPosition?.value, oldChapters)) {
+        for (const row of legacyGitaPositionCopies(GITA_BOOK_ID, startupBooks.current[0].passages, oldPosition?.value, oldChapters)) {
           await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', row.key, row.value);
         }
         await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('book-progress-migrated', '1')");
       }
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
-      const selectedBook = books.find(book => book.id === savedBook?.value) ?? books[0];
+      const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
       const allPositions: Record<string, Record<number, string>> = {};
       const allLast: Record<string, string> = {};
-      for (const book of books) {
-        const prefix = chapterPositionPrefix(book.id);
-        const chapterRows = await database.getAllAsync<{key: string; value: string}>('SELECT key, value FROM settings WHERE key LIKE ?', `${prefix}%`);
-        const positions: Record<number, string> = {};
-        const position = await database.getFirstAsync<{value: string}>('SELECT value FROM settings WHERE key = ?', bookPositionKey(book.id));
-        // Don't load a large book when it has never been opened. Index a read book once.
-        const byId = chapterRows.length || position ? new Map(book.passages.map(p => [p.id, p.chapter])) : null;
-        for (const row of chapterRows) {
-          const chapter = Number(row.key.slice(prefix.length));
-          if (byId?.get(row.value) === chapter) positions[chapter] = row.value;
+      const positionRows = await database.getAllAsync<{key:string;value:string}>(
+        "SELECT key,value FROM settings WHERE key LIKE 'book-position:%' OR key LIKE 'chapter-position:%'",
+      );
+      for (const {key,value} of positionRows) {
+        const book = /^book-position:([a-z0-9-]+)$/.exec(key);
+        if (book && value.startsWith(book[1] + ':')) allLast[book[1]] = value;
+        const chapter = /^chapter-position:([a-z0-9-]+):([1-9][0-9]*)$/.exec(key);
+        if (chapter && value.startsWith(chapter[1] + ':')) {
+          (allPositions[chapter[1]] ??= {})[Number(chapter[2])] = value;
         }
-        allPositions[book.id] = positions;
-        if (position && byId?.has(position.value)) allLast[book.id] = position.value;
       }
       setPositionsByBook(allPositions);
       setLastByBook(allLast);
@@ -773,7 +823,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   }, [ready, appActive]);
 
   function openTranslationReport() {
-    const edition = bookDownloads[activeBook.id]?.sha256;
+    const edition = installedBooks[activeBook.id]?.sha256;
     if (!edition || !currentPassage || !currentText?.[language]) return;
     setReportTarget({ bookId: activeBook.id, passageId: currentPassage.id, language, edition, reference: `${t(activeBook.title)} · ${currentPassage.chapterTitle} · ${currentPassage.label}` });
   }
@@ -873,7 +923,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     void sync();
     const timer = setInterval(() => void sync(), READING_SYNC_INTERVAL);
     return () => { lifecycle.abort(); clearInterval(timer); };
-  }, [ready, appActive, readingSyncEnabled, profileUserId]);
+  }, [ready, appActive, readingSyncEnabled, profileUserId, books]);
 
   const rememberPosition = useCallback((i: number) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
@@ -899,7 +949,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         } catch { /* The offline position has already been saved. */ }
       }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
+  }, [activeBookId, books, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
@@ -1067,7 +1117,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   }
   function downloadedResourcesRow(grouped=true) {
     const modelTotal = runtimeAvailable ? (['paradee','kokoro','ninada'] as const).reduce((sum,model)=>sum+modelStorageBytes(model),0) : 0;
-    const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? bookDownloads[book.id]?.bytes ?? 0 : 0),0);
+    const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? installedBooks[book.id]?.bytes ?? 0 : 0),0);
     const musicTotal = MUSIC_TRACKS.reduce((sum,track)=>sum+(track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id] ? track.bytes : 0),0);
     const total = modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? DICTIONARY_DOWNLOAD_BYTES : 0);
     const size = `${(total/1e6).toLocaleString(appLanguage,{maximumFractionDigits:1})} MB`;
@@ -1312,6 +1362,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     return () => cancelAnimationFrame(frame);
   },[isBooksActive,index]);
   function openBook(book: Book, justDownloaded = false, startReading = false) {
+    if (!justDownloaded && bookDownload?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
     const resume = book.passages.findIndex(p => p.id === lastByBook[book.id]);
@@ -1343,27 +1394,49 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     if (!walkthroughSeen) {setWalkthroughStep(0); setWalkthroughSheetOpen(false); setWalkthroughVisible(true);}
     savePreference('active-book', book.id);
   }
-  async function installBook(book:Book, startReading = false) {
-    if (bookDownload) {Alert.alert(t("Download in progress"), t("Please wait for the current book to finish downloading.")); return;}
-    setBookDownload({id:book.id,progress:0});
+  async function installBook(book:Book, startReading = false, edition = availableEdition(book.id)) {
+    if (!edition || bookTransfer.current) return;
+    const compatibleBook = catalogBook(edition);
+    if (!compatibleBook) return;
+    const controller = new AbortController();
+    bookTransfer.current = controller;
+    setBookDownload({id:book.id, progress:0});
     try {
-      await downloadBook(book.id, progress => setBookDownload({id:book.id,progress}));
-      setInstalledBooks(current => ({...current,[book.id]:true}));
-      if (startReading) openBook(book, true, true);
-    } catch (error) {Alert.alert(t("Download failed"), error instanceof Error ? error.message : t("Check your connection and try again."));}
-    finally {setBookDownload(null);}
+      const previous = textDbs.current[book.id];
+      delete textDbs.current[book.id];
+      if (previous) await (await previous).closeAsync();
+      await downloadBook(compatibleBook, edition, progress => setBookDownload({id:book.id, progress}), controller.signal);
+      setInstalledEditions(installedBookEditions());
+      setTextWindow(current => current.bookId === book.id ? {bookId:'',rows:{}} : current);
+      if (startReading) openBook(compatibleBook, true, true);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        console.warn('Could not install book edition', error);
+        Alert.alert(t("Download failed"), appLanguage === 'hi' ? 'किताब इंस्टॉल नहीं हो सकी। कृपया फिर प्रयास करें।' : 'The book could not be installed. Please try again.');
+      }
+    } finally { bookTransfer.current = null; setBookDownload(null); }
+  }
+  function showBookUpdate(book:Book, edition:BookEdition) {
+    const title = installedBooks[book.id] ? (appLanguage === 'hi' ? `${t(book.title)} का नया संस्करण` : `Update ${t(book.title)}`) : t(book.title);
+    const details = `${appLanguage === 'hi' ? 'संस्करण' : 'Version'} ${edition.version} · ${(edition.bytes / 1e6).toFixed(1)} MB\n\n${appLanguage === 'hi' ? 'क्या नया है' : 'What’s new'}\n${edition.notes}`;
+    Alert.alert(title, details, [
+      {text:t('Cancel'), style:'cancel'},
+      {text:appLanguage === 'hi' ? 'डाउनलोड करें' : 'Download', onPress:() => void installBook(book, false, edition)},
+    ]);
   }
   function confirmRemoveBook(book:Book) {
-    const size=freedStorage(bookDownloads[book.id].bytes);
+    if (bookTransfer.current || !installedBooks[book.id]) return;
+    const size=freedStorage(installedBooks[book.id].bytes);
     const impact=appLanguage==='hi'?'फिर डाउनलोड करने तक यह किताब ऑफ़लाइन उपलब्ध नहीं होगी। पढ़ने की स्थिति, सहेजे गए अंश और नोट्स इस डिवाइस पर रहेंगे।':'This book will be unavailable offline until you download it again. Your reading progress, saved passages, and notes will stay on this device.';
     Alert.alert(t("Remove download?"), `${t(book.title)} · ${size}\n\n${impact}`, [
       {text:t("Cancel"),style:'cancel'},
       {text:t("Remove download"),style:'destructive',onPress:() => { void (async () => {
+        if (bookTransfer.current) return;
         try {
           const promise=textDbs.current[book.id]; delete textDbs.current[book.id];
           if (promise) await (await promise).closeAsync();
           removeBookFile(book.id);
-          setInstalledBooks(current => ({...current,[book.id]:false}));
+          setInstalledEditions(installedBookEditions());
           setTextWindow({bookId:'',rows:{}});
         } catch {Alert.alert(t("Could not remove download"), t("Please try again."));}
       })();}},
@@ -1521,9 +1594,9 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         </ScrollView> : settingsPage === 'downloads'  ? <ScrollView {...settingsScrollProps('downloads')} contentContainerStyle={styles.settingsList}>
           {runtimeAvailable && <VoiceModelStorage colors={colors} selections={voiceSelections} onRemove={removeModel} storageBusy={voiceDownload!==null}/>}
           <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{appLanguage==='hi'?'किताबें':'Books'}</Text>
-          {books.filter(book=>installedBooks[book.id] && bookDownloads[book.id]).map(book=>
+          {books.filter(book=>installedBooks[book.id]).map(book=>
             <View key={book.id} style={styles.settingsListRow}>
-              <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t(book.title)}</Text><Text style={styles.settingsMenuDescription}>{(bookDownloads[book.id].bytes/1e6).toFixed(1)} MB</Text></View>
+              <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t(book.title)}</Text><Text style={styles.settingsMenuDescription}>{(installedBooks[book.id].bytes/1e6).toFixed(1)} MB</Text></View>
               {removeResourceButton(t(book.title),()=>confirmRemoveBook(book))}
             </View>)}
           <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{appLanguage==='hi'?'संगीत':'Music'}</Text>
@@ -1901,21 +1974,34 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
       })()}</>  : view === 'books' ? <><SectionHeader title={t('Books')} colors={colors} action={musicControl}/><View style={styles.section}>
-        <FlatList data={books} ListHeaderComponent={syncBanner ?? undefined} keyExtractor={book => book.id} renderItem={({item}) => {
+        <FlatList data={books} ListHeaderComponent={<>{syncBanner}{Platform.OS !== 'web' && <View style={{paddingBottom:8}}>
+          <Pressable accessibilityRole="button" accessibilityState={{busy:checkingBooks}} disabled={checkingBooks} onPress={() => void checkBookCatalog(true)} style={{minHeight:44,justifyContent:'center',alignSelf:'flex-start'}}>
+            <Text style={[styles.downloadCancel, checkingBooks && {color:colors.muted}]}>{checkingBooks ? (appLanguage==='hi'?'जाँच हो रही है…':'Checking for updates…') : (appLanguage==='hi'?'किताबों के अपडेट देखें':'Check for book updates')}</Text>
+          </Pressable>
+          {!!bookCheckStatus && <Text accessibilityLiveRegion="polite" style={styles.bookDetail}>{bookCheckStatus==='failed' ? (appLanguage==='hi'?'जाँच नहीं हो सकी। फिर प्रयास करें।':'Couldn’t check. Try again when online.') : bookCheckStatus==='available' ? (appLanguage==='hi'?'नई किताबें या संस्करण उपलब्ध हैं।':'New books or editions are available below.') : (appLanguage==='hi'?'कोई नया अपडेट नहीं है।':'No new book updates.')}</Text>}
+        </View>}</>} keyExtractor={book => book.id} renderItem={({item}) => {
           const last = lastByBook[item.id] ? item.passages.find(p => p.id === lastByBook[item.id]) : undefined;
           const installed = !!installedBooks[item.id];
+          const latest = availableEdition(item.id);
+          const currentEdition = installedBooks[item.id];
+          const update = currentEdition && latest && (latest.version > currentEdition.version ||
+            (latest.version === currentEdition.version && latest.sha256 !== currentEdition.sha256 &&
+              isBundledBookEdition(latest))) ? latest : undefined;
+          const newBook = !builtInBooks.some(book => book.id === item.id) && !installed;
           const downloading = bookDownload?.id === item.id;
           const progress = downloading ? Math.round(bookDownload.progress*100) : 0;
           return <View style={styles.bookRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${installed ? (appLanguage==='hi' ? 'खोलें' : 'open') : (appLanguage==='hi' ? 'डाउनलोड करें' : 'download')}`} onPress={() => openBook(item)} onLongPress={() => openBookInfo(item)} style={{flexDirection:'row',alignItems:'center',gap:18,flex:1}}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${installed ? (appLanguage==='hi' ? 'खोलें' : 'open') : (appLanguage==='hi' ? 'डाउनलोड करें' : 'download')}`} onPress={() => newBook && latest ? showBookUpdate(item, latest) : openBook(item)} onLongPress={() => openBookInfo(item)} style={{flexDirection:'row',alignItems:'center',gap:18,flex:1}}>
               <View style={{width:76,height:114,borderRadius:5,overflow:'hidden'}}>
-                <Image source={item.cover} style={styles.bookCover} resizeMode="cover" blurRadius={installed ? 0 : 3} accessibilityIgnoresInvertColors accessible={false}/>
+                {item.cover ? <Image source={item.cover} style={styles.bookCover} resizeMode="cover" blurRadius={installed ? 0 : 3} accessibilityIgnoresInvertColors accessible={false}/> : <View style={[styles.bookCover,{alignItems:'center',justifyContent:'center'}]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={29} tintColor={colors.muted}/></View>}
                 {downloading && <View accessibilityRole="progressbar" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'डाउनलोड हो रही है':'downloading'}`} accessibilityValue={{min:0,max:100,now:progress}} style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:'rgba(0,0,0,0.48)',alignItems:'center',justifyContent:'center'}}>{progress===0 || bookDownload.progress>=1 ? <ActivityIndicator color="#fff"/> : <Text style={{color:'#fff',fontSize:17,fontWeight:'700'}}>{downloadProgressLabel(bookDownload.progress,appLanguage==='hi')}</Text>}<View style={{width:48,height:3,backgroundColor:'rgba(255,255,255,0.4)',marginTop:8,borderRadius:2}}><View style={{width:`${progress}%`,height:3,backgroundColor:'#fff',borderRadius:2}}/></View></View>}
               </View>
-              <View style={{flex:1}}><Text style={styles.bookTitle}>{t(item.title)}</Text><Text style={styles.bookDetail}>{!installed ? `${(bookDownloads[item.id].bytes/1000000).toFixed(1)} MB · ${item.languages.includes('hi') ? t("Hindi, English & Sanskrit") : t("English & Sanskrit")}` : last ? `${appLanguage==='hi'?'जारी रखें':'Continue'} · ${localChapter(last.chapterTitle)}` : `${item.chapters.length} ${appLanguage==='hi'?'अध्याय':'chapters'}`}</Text></View>
+              <View style={{flex:1}}><Text style={styles.bookTitle}>{t(item.title)}</Text><Text style={styles.bookDetail}>{!installed ? `${((latest?.bytes ?? 0)/1000000).toFixed(1)} MB · ${(latest?.languages ?? item.languages).map(lang => t(lang==='hi'?'Hindi':lang==='sa'?'Sanskrit':'English')).join(', ')}` : last ? `${appLanguage==='hi'?'जारी रखें':'Continue'} · ${localChapter(last.chapterTitle)}` : `${item.chapters.length} ${appLanguage==='hi'?'अध्याय':'chapters'}`}</Text>{newBook && <Text style={styles.bookDetail}>{appLanguage==='hi'?'नई किताब':'New book'}</Text>}</View>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'की जानकारी':'information'}`} onPress={() => openBookInfo(item)} style={{width:44,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={24} height={24} viewBox="0 0 24 24" fill={colors.muted}><Circle cx={5} cy={12} r={1.8}/><Circle cx={12} cy={12} r={1.8}/><Circle cx={19} cy={12} r={1.8}/></Svg></Pressable>
-            {!installed ? <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'डाउनलोड करें':'download'}`} accessibilityState={{busy:downloading}} onPress={() => {if (!downloading) void installBook(item);}} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M12 3v12m-5-5 5 5 5-5M5 19h14"/></Svg></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'खोलें':'open'}`} onPress={() => openBook(item)} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Text accessible={false} style={styles.arrow}>›</Text></Pressable>}
+            {downloading ? <Pressable accessibilityRole="button" onPress={() => bookTransfer.current?.abort()} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{t('Cancel')}</Text></Pressable>
+              : update ? <Pressable accessibilityRole="button" onPress={() => showBookUpdate(item, update)} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{appLanguage==='hi'?'अपडेट':'Update'}</Text></Pressable>
+              : !installed ? <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'डाउनलोड करें':'download'}`} accessibilityState={{busy:downloading}} onPress={() => {if (newBook && latest) showBookUpdate(item, latest); else void installBook(item);}} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M12 3v12m-5-5 5 5 5-5M5 19h14"/></Svg></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'खोलें':'open'}`} onPress={() => openBook(item)} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Text accessible={false} style={styles.arrow}>›</Text></Pressable>}
           </View>;
         }}/>
       </View></> : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>

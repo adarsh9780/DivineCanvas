@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "books": [
+    {
+      "id": "gita-hansi",
+      "title": "Bhagavad Gita",
+      "version": 1,
+      "notes": "Initial downloadable edition.",
+      "languages": [
+        "en",
+        "hi",
+        "sa"
+      ],
+      "bytes": 610304,
+      "sha256": "e433cd9eb4ab629a29655afdcf771d256fee7d73d66adbcdf2eb67cc21547462",
+      "asset": "gita.db",
+      "release": "book-data-v1"
+    },
+    {
+      "id": "itihasa-ramayana",
+      "title": "Ramayana",
+      "version": 1,
+      "notes": "Initial downloadable edition.",
+      "languages": [
+        "en",
+        "sa"
+      ],
+      "bytes": 11390976,
+      "sha256": "904cf19b4d239d8fc35fc149707a64017fe7991937f162e63486472abf376e98",
+      "asset": "ramayana.db",
+      "release": "book-data-v1"
+    },
+    {
+      "id": "itihasa-mahabharata",
+      "title": "Mahabharata",
+      "version": 1,
+      "notes": "Initial downloadable edition.",
+      "languages": [
+        "en",
+        "sa"
+      ],
+      "bytes": 42913792,
+      "sha256": "0602b5f8fb485db0f89ff27a32110f6731fa24617ee67708170fa9669e7868e5",
+      "asset": "mahabharata.db",
+      "release": "book-data-v1"
+    }
+  ]
+}
