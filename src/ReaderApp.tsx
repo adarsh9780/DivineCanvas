@@ -1776,6 +1776,18 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
             {appLanguage === 'hi' ? 'यह एआई से तैयार हिंदी अनुवाद परीक्षण के लिए है। यदि कोई गलती दिखे, तो पढ़ते समय उसकी रिपोर्ट करें।' : 'This AI-generated Hindi translation is a preview. You can report issues from the reader.'}
           </Text>}
           <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(bookInfo.id === GITA_BOOK_ID ? 'https://gitabhawan.org.in/gita/research' : 'https://aclanthology.org/2021.wat-1.22/')} style={styles.button}><Text style={{color:colors.accent}}>{t("View source and credits ↗")}</Text></Pressable>
+          {!!installedBooks[bookInfo.id] && (
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={`${t("Remove download")} · ${t(bookInfo.title)}`}
+              accessibilityState={{disabled:bookDownload !== null}} disabled={bookDownload !== null}
+              onPress={() => confirmRemoveBook(bookInfo)}
+              style={({pressed}) => ({minHeight:44,paddingVertical:12,flexDirection:'row',gap:12,alignItems:'center',
+                borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.line,opacity:pressed || bookDownload ? 0.55 : 1})}>
+              <SymbolView name={{ios:'trash',android:'delete_outline',web:'delete_outline'}} size={19} tintColor={colors.accent}/>
+              <Text style={{flex:1,fontSize:15,fontWeight:'600',color:colors.accent}}>{t("Remove download")}</Text>
+              <Text style={{fontSize:14,color:colors.muted}}>{freedStorage(installedBooks[bookInfo.id].bytes)}</Text>
+            </Pressable>
+          )}
         </>}
     </ScrollView>;
   const dictionaryContent = <ScrollView style={{flex:1,backgroundColor:colors.white}} contentContainerStyle={styles.dictionaryContent} contentInsetAdjustmentBehavior="never">
