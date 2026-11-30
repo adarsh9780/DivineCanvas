@@ -103,6 +103,13 @@ These are discussion ideas, not implemented or finalized. The longer-term goal i
 - [ ] Let guests submit reports. Queue submissions while offline, deduplicate retries, and rate-limit the submission endpoint. Keep reports in a private review queue.
 - [ ] Review corrections against the source text and publish approved changes in a versioned downloadable edition.
 
+### Backlog: Discover new books and editions from GitHub
+
+- [ ] Publish a versioned book catalog through GitHub Releases. Include stable book IDs, edition versions, supported languages, release notes, download sizes, asset URLs, and checksums. Allow compatible new books and editions to appear without an app reinstall.
+- [ ] Check the catalog automatically when Books opens online, with caching to avoid repeated requests. Add a **Check for book updates** action for a manual refresh. Keep downloaded editions readable if the check fails or the device is offline.
+- [ ] Show **New book** or **Update available** in Books, with **What’s new** and the download size before the reader chooses to download. Let readers keep their current editions until they choose to update.
+- [ ] Download updates to a temporary file and verify the checksum and compatibility before replacing the old edition. Keep the old copy if the update is canceled or fails. Preserve reading progress, saved passages, and notes using stable IDs or an explicit migration when IDs change.
+
 ### Ship together: Optional accounts and reading sync
 
 - [ ] Start with email-code sign-in. Keep guest reading available and reading history on-device until the reader enables sync.
