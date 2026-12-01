@@ -37,11 +37,12 @@ import { AccountSettings } from './AccountSettings';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { CREATE_REPORT_QUEUE, flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
-import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, musicUri, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
+import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
 import { MusicReorderRow } from './MusicReorderRow';
 import { ChapterScrubber } from './ChapterScrubber';
 import { MusicPreview } from './MusicPreview';
+import { ProfileMenu } from './ProfileMenu';
 import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
@@ -1351,45 +1352,8 @@ export default function ReaderProvider({
             if (isWideIPad) setSplitSettingsStack(['menu']);
             if (pathname !== '/settings') router.dismissTo('/settings');
           }}/>}
-        </ScrollView> : settingsPage === 'menu' ? <ScrollView {...settingsScrollProps('menu')} contentContainerStyle={styles.settingsList}>
-          <View style={{gap:12}}>
-            {profileCard}
-            <View style={profileGroupStyle}>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("App language")} onPress={() => openSettingsPage('language')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('language')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App language")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the language used in menus and settings.")}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Reading customisation")} onPress={() => openSettingsPage('reading')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('reading')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading customisation")}</Text><Text style={styles.settingsMenuDescription}>{t("Adjust text size and reading background.")}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("App appearance")} onPress={() => openSettingsPage('appearance')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('appearance')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("App appearance")}</Text><Text style={styles.settingsMenuDescription}>{t("Choose the colors used throughout the app.")}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Reading playback")} onPress={() => openSettingsPage('playback')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('playback')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Reading playback")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage read aloud and auto-scroll.")}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Music")} onPress={() => openSettingsPage('music')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('music')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Music")}</Text><Text style={styles.settingsMenuDescription}>{t("Control background music and volume.")}</Text></View>
-              </Pressable>
-            </View>
-            <View style={profileGroupStyle}>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Dictionary")} onPress={() => openSettingsPage('dictionary')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('dictionary')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Dictionary")}</Text><Text style={styles.settingsMenuDescription}>{t("Manage offline definitions and source information.")}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Downloaded resources")} onPress={() => openSettingsPage('downloads')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('downloads')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Downloaded resources")}</Text><Text style={styles.settingsMenuDescription}>{(appLanguage==='hi'?'ऑफ़लाइन किताबें, संगीत, आवाज़ मॉडल और शब्दकोश प्रबंधित करें।':'Manage offline books, music, voice models, and the dictionary.')}</Text></View>
-              </Pressable>
-            </View>
-            <View style={profileGroupStyle}>
-              <Pressable accessibilityRole="button" accessibilityLabel={appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'} onPress={() => openSettingsPage('privacy')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('privacy')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage === 'hi' ? 'आपका डेटा, डाउनलोड और संपर्क जानकारी।' : 'Your data, downloads and contact information.'}</Text></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => openSettingsPage('walkthroughs')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>{settingsIcon('walkthroughs')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'परिचय':'Walkthroughs'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पढ़ने और प्रश्नावली के परिचय फिर से देखें।':'Manage guides for reading and Prashnavali.'}</Text></View></Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={t("Credits")} onPress={() => openSettingsPage('credits')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}>
-                {settingsIcon('credits')}<View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Credits")}</Text><Text style={styles.settingsMenuDescription}>{t("Books, music, voice and other sources.")}</Text></View>
-              </Pressable>
-            </View>
-          </View>
-        </ScrollView> : settingsPage === 'walkthroughs' ? <ScrollView {...settingsScrollProps('walkthroughs')} contentContainerStyle={styles.settingsList}>
+        </ScrollView> : settingsPage === 'menu' ? <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
+          scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/> : settingsPage === 'walkthroughs' ? <ScrollView {...settingsScrollProps('walkthroughs')} contentContainerStyle={styles.settingsList}>
           <Text style={styles.imageHelp}>{appLanguage==='hi'?'किसी परिचय को रीसेट करें ताकि वह अगली बार संबंधित अनुभाग खोलने पर दिखाई दे।':'Reset a guide to see it the next time you open its section.'}</Text>
           <Pressable accessibilityRole="button" accessibilityState={{disabled:walkthroughSaving}} disabled={walkthroughSaving} onPress={() => void resetWalkthrough('reader')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पढ़ने का परिचय रीसेट करें':'Reset reading walkthrough'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पूरी स्क्रीन पर पढ़ने के लिए पिंच करना सीखें।':'Learn the full-screen reading gestures.'}</Text></View><Text style={styles.settingsChevron}>↻</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityState={{disabled:walkthroughSaving}} disabled={walkthroughSaving} onPress={() => void resetWalkthrough('prashnavali')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'प्रश्नावली का परिचय रीसेट करें':'Reset Prashnavali walkthrough'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'प्रश्नावली का उपयोग करना सीखें।':'Learn how to use the Prashnavali board.'}</Text></View><Text style={styles.settingsChevron}>↻</Text></Pressable>
