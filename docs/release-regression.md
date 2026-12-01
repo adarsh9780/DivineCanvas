@@ -1,0 +1,29 @@
+# Release regression checks
+
+Run `npm run typecheck`, `npm run lint`, and `npm test` on a clean checkout. Use `npm run test:private-content` where the local book fixtures are available. The Regression checks workflow also runs the Go account deletion and translation report tests.
+
+## Android dependency baseline
+
+The EAS Android preview build `846f6b6e-661b-438f-9239-ddb91bf6b5a3` finished at commit `cbfdef8`. Its retained logs don't expose resolved ONNX artifact versions. Before pinning changes, capture Gradle dependency reports for the Release runtime classpath and the ONNX module's `extractLibs` configuration. Record the resolved versions for the base runtime, extensions, and QNN when enabled. Resolve the same configurations after pinning to confirm that the default Android build hasn't changed artifacts.
+
+The ONNX patch bridges React Native 0.88 interop and Gradle compatibility. The Expo Audio patch supports background playback and remote transport. When upgrading either package, rerun the associated smoke checks before dropping the patch.
+
+## Device smoke checks
+
+Use an Android phone and an iPhone. Repeat iPad split navigation checks when changing reader or profile routes. Record the device, OS, app commit and build identifier with each result.
+
+| Flow | Expected result |
+| --- | --- |
+| Download or replace a book | The verified edition opens offline. Canceling an update leaves the previous edition readable. |
+| Remove a downloaded book | Cancel keeps the file. Confirm removes the offline file while preserving progress, notes, and saved passages. |
+| Email sign-in and sync | A guest can read. The same account resumes a synced position on a second device. A different account cannot see that position. |
+| Dictionary | First and repeat lookup work offline once installed. Removing the resource makes lookup prompt for a download. |
+| Audio | Media controls pause and resume playback. Lock, unlock, and background transitions preserve the configured behavior. Interrupting narration doesn't leave the reader stuck in a loading state. |
+
+## Performance baseline
+
+Use the same Release build type, content, and device for before-and-after comparisons. For each scenario, record 20 measurements and report the median and p95 along with any errors.
+
+- Dictionary. Measure from lookup activation until definitions appear. Record first lookups after process launch separately from repeat lookups.
+- Mahabharata. Measure first open and resume until the passage is visible. Record peak app memory during a fixed route through the same 50 passages.
+- Reader provider. Record React commits in Books and Profile during 30 seconds of active narration. Count commits attributable to playback status separately from navigation and other interactions.
