@@ -4,6 +4,7 @@ import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SQLite from 'expo-sqlite';
 import { useAudioPlaylist, type AudioSource } from 'expo-audio';
+import { useNarrationEvents } from './useNarrationEvents';
 import { isMusicLoaded, isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
 import * as Haptics from 'expo-haptics';
 import * as Network from 'expo-network';
@@ -1047,31 +1048,20 @@ export default function ReaderProvider({
     stopNarration();
   }, [stopNarration, setReadAloud]);
 
-  useEffect(() => {
-    const positions = narrationPlayer.addListener('trackChanged', () => {
-      // Native insertion/removal can emit intermediate indices. Read the
-      // actual current item after the command has finished.
-      queueMicrotask(() => narrationQueue.current?.queue.syncPosition());
-    });
-    const status = narrationPlayer.addListener('playlistStatusUpdate', event => {
-      if ('error' in event && event.error && narrationQueue.current) {
-        console.warn('Could not play narration:', event.error);
-        setNarrationError(true);
-        stopReadAloud();
-      } else if (event.didJustFinish) {
-        narrationQueue.current?.queue.finishTrack();
-      }
-    });
-    const remote = backgroundPlaybackAvailable ? narrationPlayer.addListener('remotePlaybackUpdate', ({ playing }) => {
-      if (!narrationQueue.current?.background) return;
-      narrationQueue.current.queue.setRemotePlaying(playing);
+  const narrationEvents = useMemo(() => ({
+    failed(error: unknown) {
+      console.warn('Could not play narration:', error);
+      setNarrationError(true);
+      stopReadAloud();
+    },
+    remotePlaybackChanged(playing: boolean) {
       readAloudRef.current = playing;
       setReadAloud(playing);
       setNarrating(playing);
       setRemoteReadingPaused(!playing);
-    }) : undefined;
-    return () => { positions.remove(); status.remove(); remote?.remove(); };
-  }, [backgroundPlaybackAvailable, narrationPlayer, stopReadAloud]);
+    },
+  }), [stopReadAloud, setNarrationError, setReadAloud, setNarrating, setRemoteReadingPaused]);
+  useNarrationEvents(narrationPlayer, narrationQueue, backgroundPlaybackAvailable, narrationEvents);
 
   const getSpeechEngine = useCallback(async (model:VoiceModel = voiceSelections[language].model) => {
     if (speechEngine.current && speechEngineId.current!==model) {await speechEngine.current.dispose();speechEngine.current=null;}
