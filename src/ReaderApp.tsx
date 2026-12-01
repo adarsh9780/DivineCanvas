@@ -3,9 +3,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, LayoutAnimation, Linking, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SQLite from 'expo-sqlite';
-import { useAudioPlaylist, type AudioSource } from 'expo-audio';
+import { useAudioPlaylist } from 'expo-audio';
+import { useMusicPlayback } from './useMusicPlayback';
 import { useNarrationEvents } from './useNarrationEvents';
-import { isMusicLoaded, isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
+import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
 import * as Haptics from 'expo-haptics';
 import * as Network from 'expo-network';
 import { needsCellularConfirmation, networkOffline, type VoiceDownloadResult } from './speech/voiceDownloadState';
@@ -45,7 +46,7 @@ import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
 import { createModelSession, type ModelSession } from './speech/modelSession';
-import { configureReadingAudio, setReadingMusicVolume, shouldPlayReadingMusic, PassageAudioQueue } from './readingAudioSession';
+import { configureReadingAudio, PassageAudioQueue } from './readingAudioSession';
 import { voiceLabInstalled } from './speech/voiceLab';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
@@ -302,41 +303,21 @@ export default function ReaderProvider({
   const nativeBackgroundAudio = backgroundPlaybackAvailable && backgroundReadingAudio;
   const readingAudioAllowed = appActive || nativeBackgroundAudio;
   const readingOpen = screen === 'read' && pathname === '/reader';
-  const musicEntries = useMemo(() => playableMusic.flatMap(id => {
-    const track = MUSIC_TRACKS.find(item => item.id === id);
-    if (!track) return [];
-    if (id === DEFAULT_MUSIC_ID) {
-      return [{ track, source: { assetId: require('../assets/audio/krishna-flute.mp3'), name: track.title } as AudioSource }];
-    }
-    const uri = musicUri(track);
-    return uri ? [{ track, source: { uri, name: track.title } as AudioSource }] : [];
-  }), [playableMusic]);
-  const musicPlayer = useAudioPlaylist({ sources: musicEntries.map(entry => entry.source), loop: 'all' });
-  const musicLoaded = usePlaybackStatus(musicPlayer, isMusicLoaded);
-  const [musicError, setMusicError] = useState(false);
-  const [musicAttempt, setMusicAttempt] = useState(0);
-  const musicCanFollowNarration = nativeBackgroundAudio && narrationOwnsControls;
-  const musicAllowed = !previewMusic && shouldPlayReadingMusic(readingOpen, appActive, musicCanFollowNarration && readAloud, remoteReadingPaused, playThroughoutApp);
-  const waitingForMusic = ready && musicEnabled && appActive && musicAllowed && !!musicEntries.length && !musicLoaded && !musicError;
-  const musicFailed = musicError;
-
-  useEffect(() => {
-    if (!waitingForMusic) return;
-    const timer = setTimeout(() => setMusicError(true), 60_000);
-    return () => clearTimeout(timer);
-  }, [waitingForMusic, musicAttempt, musicPlayer]);
+  const {pause:pauseMusic, retryPlayback, setMusicError, hasTrack, musicFailed, waitingForMusic} = useMusicPlayback({
+    playableMusic, narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
+    remoteReadingPaused, readingOpen, appActive, ready, musicEnabled, playThroughoutApp, previewMusic,
+    musicVolume, narrating, currentMusic, setCurrentMusic,
+  });
 
   function retryMusic() {
-    const uri = musicEntries.find(entry => entry.track.id === currentMusic);
-    if (currentMusic !== DEFAULT_MUSIC_ID && !uri) {
+    const trackAvailable = hasTrack(currentMusic);
+    if (currentMusic !== DEFAULT_MUSIC_ID && !trackAvailable) {
       setDownloadedMusic(current => ({ ...current, [currentMusic]: false }));
       setCurrentMusic(DEFAULT_MUSIC_ID);
       Alert.alert(appLanguage === 'hi' ? 'गीत उपलब्ध नहीं है' : 'Track unavailable', appLanguage === 'hi' ? 'कृपया इसे फिर से डाउनलोड करें।' : 'Please download it again.');
       return;
     }
-    setMusicError(false);
-    musicPlayer.skipTo(Math.max(0, musicPlayer.currentIndex));
-    setMusicAttempt(attempt => attempt + 1);
+    retryPlayback();
   }
 
   useEffect(() => {
@@ -344,58 +325,7 @@ export default function ReaderProvider({
     return () => subscription.remove();
   }, []);
 
-  useEffect(() => {
-    if (!nativeBackgroundAudio) return;
-    narrationPlayer.setRemotePlaybackCompanion(musicEnabled && readingOpen && musicEntries.length && !musicError ? musicPlayer : null);
-    return () => narrationPlayer.setRemotePlaybackCompanion(null);
-  }, [narrationPlayer, musicPlayer, musicEnabled, nativeBackgroundAudio, readingOpen, musicEntries.length, musicError]);
 
-  useEffect(() => {
-    setReadingMusicVolume(musicPlayer, narrating ? musicVolume * 0.5 : musicVolume);
-  }, [musicPlayer, musicVolume, narrating]);
-
-  useEffect(() => {
-    const index = musicEntries.findIndex(entry => entry.track.id === currentMusic);
-    if (index > -1 && index !== musicPlayer.currentIndex) musicPlayer.skipTo(index);
-  }, [musicEntries, musicPlayer, currentMusic]);
-
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const status = musicPlayer.addListener('playlistStatusUpdate', event => {
-      if ('error' in event && event.error) setMusicError(true);
-    });
-    const tracks = musicPlayer.addListener('trackChanged', () => {
-      const entry = musicEntries[musicPlayer.currentIndex];
-      if (entry) setCurrentMusic(entry.track.id);
-    });
-    return () => { status.remove(); tracks.remove(); };
-  }, [musicPlayer, musicEntries]);
-
-  useEffect(() => {
-    if (!ready || !musicEnabled || !musicAllowed || !musicEntries.length || musicFailed) {
-      musicPlayer.pause();
-      return;
-    }
-    let cancelled = false;
-    // Let narration finish configuring the shared session when it is starting or owns the lock screen.
-    const narrationManagesAudio = musicCanFollowNarration || (nativeBackgroundAudio && readAloudRef.current);
-    const audioReady = narrationManagesAudio ? Promise.resolve() : configureReadingAudio(false);
-    void audioReady.then(() => {
-      if (cancelled) return;
-      const state = AppState.currentState;
-      if (!shouldPlayReadingMusic(
-        readingOpen, state == null || state === 'active', musicCanFollowNarration && readAloudRef.current,
-        narrationPlayer.remoteTransportPaused === true, playThroughoutApp,
-      )) return;
-      if (!musicPlayer.playing) musicPlayer.play();
-    }).catch(error => {
-      if (!cancelled) {
-        console.warn('Unable to start reading music:', error);
-        setMusicError(true);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [musicPlayer, narrationPlayer, ready, musicEnabled, musicAllowed, readingOpen, musicCanFollowNarration, nativeBackgroundAudio, musicEntries.length, musicFailed, musicAttempt, playThroughoutApp]);
 
   const [saved, setSaved] = useState<Saved>({});
   const [notes, setNotes] = useState<Record<string,string>>({});
@@ -1748,7 +1678,7 @@ export default function ReaderProvider({
     if (musicFailed && musicRequested) {retryMusic(); return;}
     setMusicOverride(musicRequested ? 'paused' : readingOpen ? 'reader' : 'app');
     if (musicRequested) {
-      musicPlayer.pause();
+      pauseMusic();
       setMusicError(false);
     }
   }
