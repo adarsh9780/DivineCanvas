@@ -55,7 +55,7 @@ import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
-import { BooksScreen } from './BooksScreen';
+import type { BooksScreenProps } from './BooksScreen';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
@@ -1854,7 +1854,14 @@ export default function ReaderProvider({
     </View>
   ) : null;
 
-  const renderBookScreen = (view:Screen) => <SafeAreaView style={styles.root} edges={view === 'read' ? ['left','right'] : undefined}
+  const booksScreen: BooksScreenProps = {
+    books, colors, appLanguage, t, localChapter, musicControl, syncBanner, checkingBooks, bookCheckStatus,
+    checkBookCatalog, lastByBook, installedBooks, availableEdition,
+    isBundledEdition: edition => bookRepository.isBundledEdition(edition),
+    bookDownload, openBook, openBookInfo, showBookUpdate, installBook,
+    cancelDownload: () => bookTransfer.current?.abort(),
+  };
+  const renderBookScreen = (view:Screen, content?:React.ReactNode) => <SafeAreaView style={styles.root} edges={view === 'read' ? ['left','right'] : undefined}
     onTouchStartCapture={startPinch}
     onTouchMoveCapture={movePinch}
     onTouchEndCapture={finishPinch}
@@ -1916,12 +1923,7 @@ export default function ReaderProvider({
         const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
-      })()}</>  : view === 'books' ? <BooksScreen books={books} colors={colors} appLanguage={appLanguage} t={t} localChapter={localChapter}
-      musicControl={musicControl} syncBanner={syncBanner} checkingBooks={checkingBooks} bookCheckStatus={bookCheckStatus}
-      checkBookCatalog={checkBookCatalog} lastByBook={lastByBook} installedBooks={installedBooks}
-      availableEdition={availableEdition} isBundledEdition={edition => bookRepository.isBundledEdition(edition)}
-      bookDownload={bookDownload} openBook={openBook} openBookInfo={openBookInfo} showBookUpdate={showBookUpdate}
-      installBook={installBook} cancelDownload={() => bookTransfer.current?.abort()}/> : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
+      })()}</>  : view === 'books' ? content : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
           <View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View>
           <View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View>
         </View>}</View>{view !== 'chapters' && <Text style={styles.arrow}>↗</Text>}</Pressable>}/></View>}
@@ -1968,7 +1970,7 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <ReaderSectionsContext.Provider value={{renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chaptersContent,renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
+  return <ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chaptersContent,renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
   </ReaderSectionsContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({

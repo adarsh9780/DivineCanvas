@@ -8,7 +8,7 @@ import { downloadProgressLabel } from './downloadProgress';
 import type { Palette } from './readingAppearance';
 import { SectionHeader } from './SectionHeader';
 
-type BooksScreenProps = {
+export type BooksScreenProps = {
   books: Book[];
   colors: Palette;
   appLanguage: string;
