@@ -1,6 +1,6 @@
 import { englishLookupTerms, groupDefinitions, type DictionaryMeaning } from './dictionaryTerms';
-export type { DictionaryMeaning } from './dictionaryTerms';
 import { strFromU8, unzipSync } from 'fflate';
+export type { DictionaryMeaning } from './dictionaryTerms';
 
 type Entry = Record<string, {sense?: {synset: string}[]}>;
 type Synset = {definition?: string[]};
