@@ -44,7 +44,7 @@ import { MusicPreview } from './MusicPreview';
 import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
-import type { SpeechEngine } from './speech/engine';
+import { createModelSession, type ModelSession } from './speech/modelSession';
 import { configureReadingAudio, setReadingMusicVolume, shouldPlayReadingMusic, PassageAudioQueue } from './readingAudioSession';
 import { voiceLabInstalled } from './speech/voiceLab';
 import { offlineDictionaryRepository } from './dictionary';
@@ -118,8 +118,8 @@ function AutoScrollCountdown({seconds, active, finished, colors}: {seconds: numb
 
 
 export default function ReaderProvider({
-  children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository,
-}: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository}) {
+  children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession,
+}: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository; createVoiceSession?: () => ModelSession}) {
   const englishDictionary = dictionaryRepository.forPair('en', 'en');
   const {appLanguage, setAppLanguage, t} = useAppLanguage();
   const router = useRouter();
@@ -296,8 +296,7 @@ export default function ReaderProvider({
   const [continuationPending, setContinuationPending] = useState(false);
   const registerContinuation = useCallback((navigator:{advance:()=>boolean; hasMore:()=>boolean}|null) => {continuationNavigator.current=navigator; setContinuationPending(!!navigator?.hasMore());}, []);
   const onContinuationChange = useCallback(() => {setContinuationPending(!!continuationNavigator.current?.hasMore()); setInteractionCount(value => value+1);}, [setInteractionCount]);
-  const speechEngine = useRef<SpeechEngine | null>(null);
-  const speechEngineId = useRef<VoiceModel | null>(null);
+  const [voiceSession] = useState(() => createVoiceSession?.() ?? createModelSession(createVoiceModel));
   const [voiceSelections,setVoiceSelections]=useState<VoiceSelections>(defaultVoiceSelections);
   const [modelRevision,setModelRevision]=useState(0);
   const [downloadingModel,setDownloadingModel]=useState<VoiceModel|null>(null);
@@ -1063,11 +1062,8 @@ export default function ReaderProvider({
   }), [stopReadAloud, setNarrationError, setReadAloud, setNarrating, setRemoteReadingPaused]);
   useNarrationEvents(narrationPlayer, narrationQueue, backgroundPlaybackAvailable, narrationEvents);
 
-  const getSpeechEngine = useCallback(async (model:VoiceModel = voiceSelections[language].model) => {
-    if (speechEngine.current && speechEngineId.current!==model) {await speechEngine.current.dispose();speechEngine.current=null;}
-    if (!speechEngine.current) {speechEngine.current=createVoiceModel(model);speechEngineId.current=model;}
-    return speechEngine.current;
-  }, [language,voiceSelections]);
+  const getSpeechEngine = useCallback((model: VoiceModel = voiceSelections[language].model) =>
+    voiceSession.engine(model), [language, voiceSelections, voiceSession]);
   const downloadModel = useCallback(async (model:VoiceModel, quiet=false):Promise<VoiceDownloadResult> => {
     if (!runtimeAvailable) {Alert.alert(t("Development build needed"),t("This voice requires an app build with the speech runtime. Expo Go cannot run it.")); return 'failed';}
     if (speechDownloadAbort.current) return 'cancelled';
@@ -1317,9 +1313,8 @@ export default function ReaderProvider({
   useEffect(() => () => {
     speechDownloadAbort.current?.abort();
     narrationQueue.current?.queue.dispose();
-    const engine = speechEngine.current;
-    if (engine) void engine.dispose();
-  }, []);
+    void speechWork.current.finally(() => voiceSession.dispose()).catch(console.warn);
+  }, [voiceSession]);
 
   useEffect(() => {
     if (walkthroughVisible || !ready || !textReady || !autoScrollEnabled || readAloud || !appActive || screen !== 'read' || !isBooksActive || readerMenuOpen || reportTarget !== null || editing !== null || dictionaryWord !== null || sharingId !== null || selectedWord !== null || narrating || touchingReader || (index >= passages.length - 1 && !continuationPending)) return;
