@@ -50,7 +50,7 @@ import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
 import { createModelSession, type ModelSession } from './speech/modelSession';
-import { PassageAudioQueue } from './readingAudioSession';
+import { useNarrationQueue, type NarrationSession } from './useNarrationQueue';
 import { voiceLabInstalled } from './speech/voiceLab';
 import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
@@ -262,13 +262,8 @@ export default function ReaderProvider({
   const [modelRevision,setModelRevision]=useState(0);
   const [downloadingModel,setDownloadingModel]=useState<VoiceModel|null>(null);
   const speechWork = useRef<Promise<unknown>>(Promise.resolve());
-  const narrationQueue = useRef<{
-    queue: PassageAudioQueue;
-    bookId: string;
-    background: boolean;
-    language: 'en' | 'hi' | 'sa';
-    selectionKey:string;
-  } | null>(null);
+  const narrationQueue = useRef<NarrationSession | null>(null);
+  const attachNarration = useCallback((session: NarrationSession) => {narrationQueue.current = session;}, []);
   const speechDownloadAbort = useRef<AbortController | null>(null);
   const [voiceDownload, setVoiceDownload] = useState<number | null>(null);
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
@@ -961,16 +956,6 @@ export default function ReaderProvider({
   }, [ready,readingOpen,readAloud,runtimeAvailable,voiceInstalled,voiceDownload,currentPassage,stopReadAloud,requestVoice]);
 
   useEffect(() => {
-    const session = narrationQueue.current;
-    if (!session || (narrationAllowed && session.bookId === activeBookId && session.language === language && session.selectionKey === voiceSelectionKey && session.background === nativeBackgroundAudio &&
-        session.queue.position === index)) return;
-    const timer = setTimeout(() => {
-      if (narrationQueue.current === session) stopNarration();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [narrationAllowed, activeBookId, language, index, nativeBackgroundAudio, stopNarration, voiceSelectionKey]);
-
-  useEffect(() => {
     if (!pendingVoiceStart || !voiceInstalled || voiceDownload !== null || !textReady || !narrationAllowed) return;
     const timer = setTimeout(() => {
       setPendingVoiceStart(null);
@@ -986,49 +971,42 @@ export default function ReaderProvider({
   }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, savePreference]);
 
 
-  useEffect(() => {
-    if (!narrationAllowed || !readAloud || !textReady || !voiceInstalled || !runtimeAvailable) return;
-    const timer = setTimeout(() => {
-      if (narrationQueue.current || !readAloudRef.current) return;
-      const queue: PassageAudioQueue = new PassageAudioQueue({
-        player: narrationPlayer,
-        start: index,
-        count: passages.length,
-        generate: (position, signal) => {
-          const task = speechWork.current.then(async () => {
-            if (signal.aborted) throw new Error('Speech cancelled.');
-            const engine = await getSpeechEngine();
-            const choice=voiceSelections[language];
-            const voice = engine.info.voices.find(candidate => candidate.id===choice.voiceId && candidate.languages.includes(language));
-            if (!voice) throw new Error(t('No voice is available for this language.'));
-            const database = await getTextDb(activeBookId);
-            const row = await database.readAt(position);
-            if (signal.aborted) throw new Error('Speech cancelled.');
-            if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
-            return cachedSpeech(engine, { text: row[language], language, voiceId: voice.id, rate:choice.rate, expressiveness:choice.model==='ninada'?choice.expressiveness:undefined }, signal);
-          });
-          speechWork.current = task.catch(() => {});
-          return task;
-        },
-        beforePlay: () => prepareNarrationPlayback(queue, nativeBackgroundAudio),
-        onPosition: position => {
-          // Save even if the reader view is unavailable while the phone is locked.
-          rememberPosition(position);
-          if (AppState.currentState === 'active') list.current?.scrollToIndex({ index: position, animated: false });
-        },
-        onFinish: stopReadAloud,
-        onError: error => {
-          stopReadAloud();
-          setNarrationError(true);
-          console.warn('Could not read this passage:', error);
-        },
-      });
-      narrationQueue.current = { queue, bookId: activeBookId, background: nativeBackgroundAudio, language, selectionKey:voiceSelectionKey };
-      setNarrating(true);
-      void queue.start();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [narrationAllowed, readAloud, textReady, voiceInstalled, runtimeAvailable, index, passages.length, activeBookId, language, narrationPlayer, getSpeechEngine, getTextDb, nativeBackgroundAudio, prepareNarrationPlayback, rememberPosition, stopReadAloud, t, voiceSelections, voiceSelectionKey]);
+  const generateNarration = useCallback((position: number, signal: AbortSignal) => {
+    const task = speechWork.current.then(async () => {
+      if (signal.aborted) throw new Error('Speech cancelled.');
+      const engine = await getSpeechEngine();
+      const choice = voiceSelections[language];
+      const voice = engine.info.voices.find(candidate => candidate.id === choice.voiceId && candidate.languages.includes(language));
+      if (!voice) throw new Error(t('No voice is available for this language.'));
+      const database = await getTextDb(activeBookId);
+      const row = await database.readAt(position);
+      if (signal.aborted) throw new Error('Speech cancelled.');
+      if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
+      return cachedSpeech(engine, {text:row[language], language, voiceId:voice.id, rate:choice.rate,
+        expressiveness:choice.model === 'ninada' ? choice.expressiveness : undefined}, signal);
+    });
+    speechWork.current = task.catch(() => {});
+    return task;
+  }, [getSpeechEngine, voiceSelections, language, getTextDb, activeBookId, t]);
+  const narrationStarted = useCallback(() => setNarrating(true), [setNarrating]);
+  const applyNarrationPosition = useCallback((position: number) => {
+    // Save the position even when the screen is locked.
+    rememberPosition(position);
+    if (AppState.currentState === 'active') list.current?.scrollToIndex({index:position, animated:false});
+  }, [rememberPosition]);
+  const narrationFailed = useCallback((error: unknown) => {
+    stopReadAloud();
+    setNarrationError(true);
+    console.warn('Could not read this passage:', error);
+  }, [stopReadAloud, setNarrationError]);
+  useNarrationQueue({
+    session:narrationQueue, attach:attachNarration, allowed:narrationAllowed,
+    enabled:narrationAllowed && readAloud && textReady && voiceInstalled && runtimeAvailable,
+    requested:readAloudRef, bookId:activeBookId, language, position:index, count:passages.length,
+    background:nativeBackgroundAudio, selectionKey:voiceSelectionKey, player:narrationPlayer,
+    generate:generateNarration, prepare:prepareNarrationPlayback, started:narrationStarted, stop:stopNarration,
+    progress:applyNarrationPosition, finish:stopReadAloud, failed:narrationFailed,
+  });
 
   useEffect(() => {
     if (!narrationOwnsControls || !nativeBackgroundAudio) return;
@@ -1679,7 +1657,7 @@ export default function ReaderProvider({
 
         <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
           renderText={(chunk, offset, size) => <ReaderPassageText accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}
-            chunk={chunk} offset={offset}
+            chunk={chunk} offset={offset} interactive={rowIndex===index}
             selection={selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined}
             highlight={{background:colors.accent, foreground:colors.onAccent}}
             onSelectWord={(segment, x, y) => selectPassageWord(item, segment, x, y, Date.now())}/>}
