@@ -12,7 +12,7 @@ const ZIP_BYTES = 9_986_555;
 const configuredURL = process.env.EXPO_PUBLIC_WORDNET_SQLITE_URL;
 const sqliteAsset: DictionaryAsset | undefined = configuredURL?.startsWith('https://') ? {
   id:'wordnet-2025', sourceLanguage:'en', targetLanguage:'en', url:configuredURL,
-  bytes:20_160_512, sha256:'dce66099c53c3512b98c40566e89a32fb10fa7d37470aae2feac6fefc328c5bf',
+  bytes:20193280, sha256:'f25d18686fc226416f4985a255e2692e262f1b42bf618422c397f846900223fc',
   lookupTerms:englishLookupTerms,
 } : undefined;
 export const DICTIONARY_DOWNLOAD_BYTES = sqliteAsset?.bytes ?? ZIP_BYTES;

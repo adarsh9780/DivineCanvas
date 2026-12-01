@@ -42,7 +42,7 @@ def wordnet_entries(source):
                                 yield term.lower(), part, definition
 
 
-def write_dictionary(output, metadata, entries):
+def write_dictionary(output, metadata, entries, notices=()):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temporary = Path(directory) / "dictionary.db"
@@ -50,6 +50,8 @@ def write_dictionary(output, metadata, entries):
             with db:
                 db.executescript(SCHEMA)
                 db.execute("INSERT INTO dictionary_metadata VALUES (?, ?, ?)", metadata)
+                db.execute("CREATE TABLE dictionary_notices (name TEXT PRIMARY KEY, content TEXT NOT NULL)")
+                db.executemany("INSERT INTO dictionary_notices VALUES (?, ?)", notices)
                 count = db.executemany(
                     "INSERT INTO definitions (term, part, definition) VALUES (?, ?, ?)", entries
                 ).rowcount
@@ -69,7 +71,16 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    write_dictionary(args.output, ("wordnet-2025", "en", "en"), wordnet_entries(args.source))
+    notices = Path(__file__).resolve().parent.parent / "resources/dictionary/notices"
+    attribution = (
+        "Open English WordNet 2025, by the Open English WordNet community, based on Princeton WordNet. "
+        "DivineCanvas converted the published JSON into indexed SQLite word forms and definitions. "
+        "Source: https://en-word.net/downloads. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/."
+    )
+    write_dictionary(args.output, ("wordnet-2025", "en", "en"), wordnet_entries(args.source), [
+        ("Attribution", attribution),
+        *((path.name, path.read_text(encoding="utf-8")) for path in sorted(notices.iterdir())),
+    ])
 
 
 if __name__ == "__main__":

@@ -27,3 +27,11 @@ Use the same Release build type, content, and device for before-and-after compar
 - Dictionary. Measure from lookup activation until definitions appear. Record first lookups after process launch separately from repeat lookups.
 - Mahabharata. Measure first open and resume until the passage is visible. Record peak app memory during a fixed route through the same 50 passages.
 - Reader provider. Record React commits in Books and Profile during 30 seconds of active narration. Count commits attributable to playback status separately from navigation and other interactions.
+
+## SQLite dictionary asset
+
+The checked-in WordNet archive matches the publisher’s [2025 JSON download](https://en-word.net/downloads), with SHA-256 `7d749f6e2c39e6970e4997839dcf6e42fd281f3c2fae0171d2192bae8cfa4b51`. The converter embeds attribution and the publisher’s notices for [Open English WordNet](https://github.com/globalwordnet/english-wordnet/blob/2025-edition/LICENSE.md) and [Princeton WordNet](https://wordnet.princeton.edu/license-and-commercial-use). It documents the conversion into SQLite inside the database.
+
+Generate the asset with `python3 scripts/prepare-dictionary.py wordnet resources/dictionary/english-wordnet-2025-json.zip /tmp/divinecanvas-wordnet-2025.db`. Run `node scripts/check-dictionary-index.cjs /tmp/divinecanvas-wordnet-2025.db` to compare representative results against the ZIP. Verify the asset's hash and size against the app descriptor before publishing, then configure `EXPO_PUBLIC_WORDNET_SQLITE_URL` for the test build. This flag does not enable other language pairs.
+
+On Android, test a fresh download and an upgrade from the current ZIP. Cancel or interrupt a download before it verifies and confirm that the old dictionary still opens. After installation, enable airplane mode and repeat lookups. Confirm progress, removal, and reclaimed storage, and compare lookup latency with the Phase 2 baseline.
