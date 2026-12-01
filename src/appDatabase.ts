@@ -3,7 +3,7 @@ import { GITA_BOOK_ID, passages as gitaPassages, migrateLegacyPassageId } from '
 import { CHAPTER_POSITION_PREFIX, legacyGitaPositionCopies } from './readingProgress';
 import { CREATE_READING_SYNC } from './readingSync';
 import { CREATE_REPORT_QUEUE, migrateTranslationReportQueue } from './translationReports';
-import { MIGRATE_NOTES_SQL } from './verseAnnotations';
+import { MOVE_LEGACY_NOTES_SQL } from './verseAnnotations';
 
 let connection: Promise<SQLiteDatabase> | undefined;
 let writes: Promise<unknown> = Promise.resolve();
@@ -31,7 +31,7 @@ async function initialize() {
         await database.runAsync("UPDATE settings SET value = 'sa' WHERE key = 'language' AND value = 'hi'");
         await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('gita-trust-migrated', '1')");
       }
-      await database.execAsync(MIGRATE_NOTES_SQL + CREATE_REPORT_QUEUE + CREATE_READING_SYNC);
+      await database.execAsync(MOVE_LEGACY_NOTES_SQL + CREATE_REPORT_QUEUE + CREATE_READING_SYNC);
       await migrateTranslationReportQueue(database);
       // Migrate existing Gita progress without overwriting newer book-scoped values.
       const scopedMigration = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'book-progress-migrated'");
