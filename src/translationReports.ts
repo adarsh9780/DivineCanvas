@@ -62,11 +62,11 @@ export async function flushTranslationReports(database: SQLiteDatabase, reportId
           body: JSON.stringify({ rowId: id, data: JSON.parse(payload), permissions: [] }),
           signal: controller.signal,
         });
-        const error = response.status === 409 ? await response.json() : null;
+        const error = !response.ok ? await response.json().catch(() => null) : null;
         if (response.ok || error?.type === 'row_already_exists' || error?.type === 'document_already_exists') {
           await database.runAsync('DELETE FROM translation_report_queue WHERE id = ?', id);
           if (reportId) return 'sent';
-        } else if (response.status === 400 && (await response.json()).type === 'row_invalid_structure') {
+        } else if ([400, 413, 422].includes(response.status) || response.status === 409) {
           await database.runAsync('UPDATE translation_report_queue SET rejected = 1 WHERE id = ?', id);
           if (reportId) return 'rejected';
         } else {
