@@ -1,6 +1,6 @@
 import { downloadProgressLabel, transferFraction } from './downloadProgress';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, LayoutAnimation, Linking, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, VirtualizedList, Image, LayoutAnimation, Linking, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SQLite from 'expo-sqlite';
 import { useAudioPlaylist } from 'expo-audio';
@@ -67,9 +67,9 @@ import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository, BookTextReader } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
-import { catalogBook, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
+import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage, migrateLegacyPassageId } from './book';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
-import { CHAPTER_POSITION_PREFIX, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies } from './readingProgress';
+import { CHAPTER_POSITION_PREFIX, chapterReadingProgress, legacyGitaPositionCopies } from './readingProgress';
 
 import { backgrounds, backgroundLabels, palettes, fontSizes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
 
@@ -138,7 +138,7 @@ export default function ReaderProvider({
   const insets = useSafeAreaInsets();
   const { height, width, fontScale } = useWindowDimensions();
   const isWideIPad = Platform.OS === 'ios' && Platform.isPad && width >= 700;
-  const list = useRef<FlatList<Passage>>(null);
+  const list = useRef<InstanceType<typeof VirtualizedList>>(null);
   const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
@@ -345,7 +345,11 @@ export default function ReaderProvider({
   const [bookTextError, setBookTextError] = useState(false);
   const windowRows = textWindow.bookId === activeBookId ? textWindow.rows : {};
   const currentText = windowRows[index];
-  const currentPassage = useMemo(() => currentText ? {...passages[index], ...currentText} : passages[index], [passages, index, currentText]);
+  const currentPassage = useMemo(() => {
+    // All registered books contain at least one passage. Use the first when switching books.
+    const passage = passages.at(index) ?? passages.at(0)!;
+    return currentText ? {...passage, ...currentText} : passage;
+  }, [passages, index, currentText]);
   const textReady = !!currentText;
   useEffect(() => {
     if (!walkthroughVisible || walkthroughSeen || screen !== 'read' || pathname !== '/reader' || !textReady) return;
@@ -444,7 +448,7 @@ export default function ReaderProvider({
       if (!scopedMigration) {
         const oldPosition = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'position'");
         const oldChapters = await database.getAllAsync<{key: string; value: string}>('SELECT key, value FROM settings WHERE key LIKE ?', `${CHAPTER_POSITION_PREFIX}%`);
-        for (const row of legacyGitaPositionCopies(GITA_BOOK_ID, startupBooks.current[0].passages, oldPosition?.value, oldChapters)) {
+        for (const row of legacyGitaPositionCopies(GITA_BOOK_ID, gitaPassages, oldPosition?.value, oldChapters)) {
           await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', row.key, row.value);
         }
         await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('book-progress-migrated', '1')");
@@ -455,7 +459,7 @@ export default function ReaderProvider({
       setPositionsByBook(allPositions);
       setLastByBook(allLast);
       setActiveBookId(selectedBook.id);
-      const last = selectedBook.passages.findIndex(p => p.id === allLast[selectedBook.id]);
+      const last = selectedBook.passages.indexOfId(allLast[selectedBook.id]);
       if (last >= 0) { currentIndex.current = last; setIndex(last); }
       const lang = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'language'");
       if (lang?.value === 'en' || lang?.value === 'hi' || lang?.value === 'sa') setLanguage(selectedBook.languages.includes(lang.value) ? lang.value : selectedBook.languages[0]);
@@ -596,7 +600,7 @@ export default function ReaderProvider({
     savePreference('gita-backgrounds', JSON.stringify({seed, selected, uploaded}));
   }
   function openChapterImages(origin:'reading'|null) {
-    setPickerBookId(activeBook.id); setPickerChapter(passages[index]?.chapter ?? 1);
+    setPickerBookId(activeBook.id); setPickerChapter(passages.at(index)?.chapter ?? 1);
     setChapterSearch(''); setShuffleMessage(''); setImagePickerReturn(origin); setReaderMenuOpen(false); if (origin===null && !isWideIPad) router.navigate({pathname:'/settings/[page]',params:{page:'chapter-images'}}); else openSettingsPage('chapter-images');
   }
   function updateChapterImage(id:string|null) {
@@ -748,7 +752,7 @@ export default function ReaderProvider({
 
   const rememberPosition = useCallback((i: number) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
-    const passage = book.passages[i];
+    const passage = book.passages.at(i);
     const database = db.current;
     if (!passage || !database) return;
     const previousIndex = currentIndex.current;
@@ -821,7 +825,7 @@ export default function ReaderProvider({
     } catch { Alert.alert(t("Could not copy text"), t("Please try again.")); }
   }
   const narrationMetadata = useCallback((position: number) => {
-    const passage = passages[position];
+    const passage = passages.at(position);
     if (!passage) return {title:t(activeBook.title), artist:'DivineCanvas'};
     const reference = activeBookId === GITA_BOOK_ID
       ? `${passage.chapter}.${passage.label.replace(/^TEXTS?\s+/i, '')}`
@@ -970,7 +974,7 @@ export default function ReaderProvider({
     if (!pendingVoiceStart || !voiceInstalled || voiceDownload !== null || !textReady || !narrationAllowed) return;
     const timer = setTimeout(() => {
       setPendingVoiceStart(null);
-      if (activeBookId !== pendingVoiceStart.bookId || passages[index]?.id !== pendingVoiceStart.passageId || language !== pendingVoiceStart.language) return;
+      if (activeBookId !== pendingVoiceStart.bookId || passages.at(index)?.id !== pendingVoiceStart.passageId || language !== pendingVoiceStart.language) return;
       if (autoScrollEnabled) {
         setAutoScrollEnabled(false);
         savePreference('auto-scroll-enabled', 'false');
@@ -1128,7 +1132,7 @@ export default function ReaderProvider({
     if (!justDownloaded && bookDownload?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
-    const resume = book.passages.findIndex(p => p.id === lastByBook[book.id]);
+    const resume = book.passages.indexOfId(lastByBook[book.id]);
     const next = Math.max(0, resume);
     currentIndex.current = next;
     activeSelection.current = null;
@@ -1149,7 +1153,8 @@ export default function ReaderProvider({
         readAloudRef.current = true;
         setReadAloud(true);
       } else {
-        requestVoice(book.passages[next],book.id,targetLanguage);
+        const passage = book.passages.at(next);
+        if (passage) requestVoice(passage,book.id,targetLanguage);
       }
     } else {
       router.push('/reader');
@@ -1213,11 +1218,24 @@ export default function ReaderProvider({
   }, [appLanguage,activeBook.progressUnit]);
   const chapterItems = useMemo(() => chapters.map(c => ({
     key: String(c.number), title: localChapter(c.title), detail: c.detail ? (appLanguage === 'hi' ? c.detail.replace(/VOLUME ([IVX]+) · ENTRY (\d+)/, 'खंड $1 · प्रविष्टि $2') : c.detail) : `${appLanguage === 'hi' ? 'अध्याय' : 'CHAPTER'} ${String(c.number).padStart(2, '0')}`,
-    progress: (() => {const result=chapterReadingProgress(passages, c.number, chapterPositions[c.number], activeBook.progressUnit); return {...result,label:localProgress(result.label)};})(),
-    idx: chapterResumeIndex(passages, c.number, chapterPositions[c.number]),
+    progress: (() => {
+      const range = passages.chapterRange(c.number);
+      const saved = passages.indexOfId(chapterPositions[c.number]);
+      const at = range && saved >= range.first && saved < range.first + range.count ? saved - range.first + 1 : 0;
+      const total = range?.count ?? 0;
+      const result = activeBook.progressUnit === 'verse'
+        ? chapterReadingProgress(gitaPassages, c.number, chapterPositions[c.number], 'verse')
+        : {percent:total ? Math.round(at / total * 100) : 0, label:at ? `Passage ${at} of ${total}` : `Not started · ${total} passages`};
+      return {...result,label:localProgress(result.label)};
+    })(),
+    idx: (() => {
+      const range = passages.chapterRange(c.number);
+      const saved = passages.indexOfId(chapterPositions[c.number]);
+      return range ? (saved >= range.first && saved < range.first + range.count ? saved : range.first) : -1;
+    })(),
   })), [chapters, passages, chapterPositions, activeBook.progressUnit, appLanguage, localChapter, localProgress]);
   const useBookImages = background === 'images';
-  const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages[index]?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
+  const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages.at(index)?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
   const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
@@ -1579,7 +1597,7 @@ export default function ReaderProvider({
             else if (event.nativeEvent.event==='report') openTranslationReport();
             else if (event.nativeEvent.event==='saved') {savedFromReaderMenu.current=false; setScreen('saved'); router.push('/saved');}
             else if (event.nativeEvent.event==='images') openChapterImages(null);
-            else if (event.nativeEvent.event==='shuffle') shuffleChapterImages(activeBook,passages[index]?.chapter);
+            else if (event.nativeEvent.event==='shuffle') shuffleChapterImages(activeBook,passages.at(index)?.chapter);
             else if (event.nativeEvent.event==='settings') router.navigate('/settings');
           }}>
           <View accessible accessibilityRole="button" accessibilityLabel={t("Book menu")} style={styles.profileButton}><SymbolView name={{ios:'ellipsis',android:'more_horiz',web:'more_horiz'}} tintColor={colors.ink} size={22}/></View>
@@ -1656,7 +1674,7 @@ export default function ReaderProvider({
         {imageFilters.length > 0 && <FilterImage key={`${width}-${readerHeight}`} source={currentBackground?.source} style={styles.filteredBackgroundImage} resizeMode="cover" filters={imageFilters}/>}
         <View style={styles.backgroundScrim}/>
       </View>}
-      {view === 'read' ? <><FlatList key={`${activeBook.id}-${readerHeight}-${width}`} ref={list} data={passages} extraData={textWindow} initialScrollIndex={index} getItemLayout={(_, i) => ({length: readerHeight, offset: readerHeight * i, index: i})} pagingEnabled scrollEnabled={sharingId === null && !pinching && !chapterScrubbing} showsVerticalScrollIndicator={false} keyExtractor={p => p.id} onScrollBeginDrag={() => setScrollingPassages(true)} onScrollEndDrag={() => setScrollingPassages(false)} onMomentumScrollBegin={() => setScrollingPassages(true)} onMomentumScrollEnd={e => { setScrollingPassages(false); const next = Math.max(0, Math.min(passages.length - 1, Math.round(e.nativeEvent.contentOffset.y / readerHeight))); rememberPosition(next); }} renderItem={({item:metadata, index:rowIndex}) => { const loaded = windowRows[rowIndex] ? {...metadata,...windowRows[rowIndex]} : metadata; const item = loaded; const loading = !windowRows[rowIndex]; return <View onTouchStart={event => {passageTapStart.current=screen==='read' && isBooksActive && rowIndex===index && !ignorePassageTap.current && event.nativeEvent.touches.length===1 && !activeSelection.current && !readerMenuOpen && !webAudioMenuOpen && dictionaryWord===null ? {x:event.nativeEvent.pageX,y:event.nativeEvent.pageY,time:Date.now(),passageId:item.id} : null;}} onTouchEnd={event => {handlePassageTap(event,item.id); ignorePassageTap.current=false;}} onTouchCancel={() => {passageTapStart.current=null; ignorePassageTap.current=false;}} style={[styles.page, useBookImages && styles.transparentPage, {height: readerHeight,paddingTop:immersive ? Math.max(24,insets.top+12) : 24,paddingBottom:Math.max(24,insets.bottom+12)}]}>
+      {view === 'read' ? <><VirtualizedList key={`${activeBook.id}-${readerHeight}-${width}`} ref={list} data={passages} getItemCount={source => source.length} getItem={(source, position) => source.at(position)!} extraData={textWindow} initialScrollIndex={index} getItemLayout={(_, i) => ({length: readerHeight, offset: readerHeight * i, index: i})} pagingEnabled scrollEnabled={sharingId === null && !pinching && !chapterScrubbing} showsVerticalScrollIndicator={false} keyExtractor={p => p.id} onScrollBeginDrag={() => setScrollingPassages(true)} onScrollEndDrag={() => setScrollingPassages(false)} onMomentumScrollBegin={() => setScrollingPassages(true)} onMomentumScrollEnd={e => { setScrollingPassages(false); const next = Math.max(0, Math.min(passages.length - 1, Math.round(e.nativeEvent.contentOffset.y / readerHeight))); rememberPosition(next); }} renderItem={({item:metadata, index:rowIndex}:{item:Passage;index:number}) => { const loaded = windowRows[rowIndex] ? {...metadata,...windowRows[rowIndex]} : metadata; const item = loaded; const loading = !windowRows[rowIndex]; return <View onTouchStart={event => {passageTapStart.current=screen==='read' && isBooksActive && rowIndex===index && !ignorePassageTap.current && event.nativeEvent.touches.length===1 && !activeSelection.current && !readerMenuOpen && !webAudioMenuOpen && dictionaryWord===null ? {x:event.nativeEvent.pageX,y:event.nativeEvent.pageY,time:Date.now(),passageId:item.id} : null;}} onTouchEnd={event => {handlePassageTap(event,item.id); ignorePassageTap.current=false;}} onTouchCancel={() => {passageTapStart.current=null; ignorePassageTap.current=false;}} style={[styles.page, useBookImages && styles.transparentPage, {height: readerHeight,paddingTop:immersive ? Math.max(24,insets.top+12) : 24,paddingBottom:Math.max(24,insets.bottom+12)}]}>
         {loading && <View style={{position:'absolute',alignSelf:'center',top:'45%'}}>{bookTextError ? <Text style={{color:colors.muted}}>{t("Could not load this passage. Please reopen the book.")}</Text> : <ActivityIndicator color={colors.accent}/>}</View>}
 
         <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
@@ -1672,15 +1690,18 @@ export default function ReaderProvider({
             <Text style={styles.selectionHint}>{t("Tap another word to extend")}</Text>
           </View>} />
         {!immersive && <ReaderBottomArea paddingBottom={Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16)}><View style={styles.pageBottom}><View pointerEvents={scrollingPassages || chapterScrubbing ? 'none' : 'auto'} accessibilityElementsHidden={scrollingPassages || chapterScrubbing} importantForAccessibility={scrollingPassages || chapterScrubbing ? 'no-hide-descendants' : 'auto'} onTouchStart={() => {ignorePassageTap.current=true; cancelPendingLanguageTap();}} style={[styles.actions,{marginBottom:72},(sharingId === item.id || scrollingPassages || chapterScrubbing) && styles.hiddenActions]}><Pressable accessibilityRole="button" accessibilityLabel={Object.hasOwn(saved,item.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike verse') : (appLanguage==='hi'?'पसंद करें':'Like verse')} accessibilityState={{selected:Object.hasOwn(saved,item.id)}} onPress={() => void toggle(item)} style={styles.action}><Svg width={22} height={22} viewBox="0 0 24 24" fill={Object.hasOwn(saved,item.id)?colors.accent:'none'} stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></Svg></Pressable><Pressable accessibilityRole="button" accessibilityLabel={notes[item.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')} onPress={() => openNote(item.id)} style={styles.action}><SymbolView name={{ios:notes[item.id]?'bubble.left.fill':'bubble.left',android:notes[item.id]?'chat_bubble':'chat_bubble_outline',web:notes[item.id]?'chat_bubble':'chat_bubble_outline'}} tintColor={colors.accent} size={22}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("Share passage image")} accessibilityState={{busy:sharingId===item.id}} disabled={sharingId!==null || loading} onPress={() => void sharePassage(item)} style={styles.action}><SymbolView name={{ios:'paperplane',android:'send',web:'send'}} tintColor={colors.accent} size={22}/></Pressable></View></View></ReaderBottomArea>}
-      </View>; }}/>{!immersive && passages[index] && (() => {
-        const item=passages[index];
-        const bounds=chapterBounds(passages,item.chapter);
+      </View>; }}/>{!immersive && (() => {
+        const item=passages.at(index);
+        if (!item) return null;
+        const bounds=passages.chapterRange(item.chapter);
         if (!bounds) return null;
         const {first,count}=bounds;
         const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
-      })()}</>  : view === 'books' ? content : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
+      })()}</>  : view === 'books' ? content : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
+      .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)
+      .map(idx => {const p = passages.at(idx)!; return {key:p.id, title:(savedText[p.id]?.[language] ?? p[language]) || p.label, detail:notes[p.id] || p.label, progress:undefined, idx};})} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
           <View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View>
           <View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View>
         </View>}</View>{view !== 'chapters' && <Text style={styles.arrow}>↗</Text>}</Pressable>}/></View>}
@@ -1722,7 +1743,7 @@ export default function ReaderProvider({
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); openNote(currentPassage.id);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); savedFromReaderMenu.current=true; setScreen('saved'); router.push('/saved');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{t("Saved verses and notes")}</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => openChapterImages(null)} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); shuffleChapterImages(activeBook,passages[index]?.chapter);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'}</Text><Text style={styles.settingsChevron}>↻</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); shuffleChapterImages(activeBook,passages.at(index)?.chapter);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'}</Text><Text style={styles.settingsChevron}>↻</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); router.navigate('/settings');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{profileTitle}</Text></Pressable>
       </View>
     </View>}

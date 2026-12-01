@@ -110,7 +110,7 @@ async function validateBook(staging:Directory, book:Book, edition:BookEdition, s
         position, position + pageSize,
       );
       if (rows.length !== Math.min(pageSize, expected.length - position) ||
-        rows.some((row, i) => row.position !== position + i || expected[row.position]?.id !== row.id))
+        rows.some((row, i) => row.position !== position + i || expected.at(row.position)?.id !== row.id))
         throw Error('The book has incompatible passage IDs.');
     }
   } finally { await database.closeAsync(); }

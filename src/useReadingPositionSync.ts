@@ -61,7 +61,7 @@ export function useReadingPositionSync({
           for (const remote of positions) {
             if (lifecycle.signal.aborted) return;
             const book = books.find(item => item.id === remote.bookId);
-            const passage = book?.passages.find(item => item.id === remote.passageId);
+            const passage = book?.passages.at(book.passages.indexOfId(remote.passageId));
             if (!book || !passage) continue;
             const revision = positionRevision.current.get(book.id);
             const saved = await database.getFirstAsync<{updatedAt:number}>(

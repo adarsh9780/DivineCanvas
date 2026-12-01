@@ -44,7 +44,7 @@ export function BooksScreen({
           </Pressable>
           {!!bookCheckStatus && <Text accessibilityLiveRegion="polite" style={styles.bookDetail}>{bookCheckStatus==='failed' ? (appLanguage==='hi'?'जाँच नहीं हो सकी। फिर प्रयास करें।':'Couldn’t check. Try again when online.') : bookCheckStatus==='available' ? (appLanguage==='hi'?'नई किताबें या संस्करण उपलब्ध हैं।':'New books or editions are available below.') : (appLanguage==='hi'?'कोई नया अपडेट नहीं है।':'No new book updates.')}</Text>}
         </View>}</>} keyExtractor={book => book.id} renderItem={({item}) => {
-          const last = lastByBook[item.id] ? item.passages.find(p => p.id === lastByBook[item.id]) : undefined;
+          const last = item.passages.at(item.passages.indexOfId(lastByBook[item.id]));
           const installed = !!installedBooks[item.id];
           const latest = availableEdition(item.id);
           const currentEdition = installedBooks[item.id];
