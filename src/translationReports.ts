@@ -15,9 +15,13 @@ const origin = process.env.EXPO_PUBLIC_APPWRITE_ENDPOINT;
 const project = process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID;
 const databaseId = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID;
 const reportsTableId = process.env.EXPO_PUBLIC_APPWRITE_REPORTS_TABLE_ID;
-const translationReportsURL = origin?.startsWith('https://') && project && databaseId && reportsTableId
+const configuredFunction = process.env.EXPO_PUBLIC_REPORT_FUNCTION_URL;
+const reportFunctionURL = configuredFunction?.startsWith('https://') ? configuredFunction : null;
+const legacyReportsURL = origin?.startsWith('https://') && project && databaseId && reportsTableId
   ? `${origin.replace(/\/$/, '')}/tablesdb/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(reportsTableId)}/rows`
   : null;
+
+const translationReportsURL = reportFunctionURL ?? legacyReportsURL;
 
 export const translationReportsEnabled = translationReportsURL !== null;
 
@@ -56,7 +60,7 @@ function deferRetry(retryAfter?: string | null) {
   retryAt = Math.max(retryAt, now + Math.max(exponential, serverDelay));
 }
 export async function flushTranslationReports(database: SQLiteDatabase, reportId?: string): Promise<'sent' | 'queued' | 'rejected'> {
-  if (!translationReportsURL || !project || flushing || Date.now() < retryAt) return 'queued';
+  if (!translationReportsURL || flushing || Date.now() < retryAt) return 'queued';
   flushing = true;
   try {
     const batch = reportId
@@ -72,8 +76,10 @@ export async function flushTranslationReports(database: SQLiteDatabase, reportId
       try {
         const response = await fetch(translationReportsURL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Appwrite-Project': project },
-          body: JSON.stringify({ rowId: id, data: JSON.parse(payload), permissions: [] }),
+          headers: reportFunctionURL || !project
+            ? { 'Content-Type': 'application/json' }
+            : { 'Content-Type': 'application/json', 'X-Appwrite-Project': project },
+          body: JSON.stringify({ rowId: id, data: JSON.parse(payload), ...(reportFunctionURL ? {} : { permissions: [] }) }),
           signal: controller.signal,
         });
         const error = !response.ok ? await response.json().catch(() => null) : null;
