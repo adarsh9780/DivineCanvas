@@ -205,20 +205,72 @@ func (s storage) call(method, path string, body, result any) int {
 	return res.StatusCode
 }
 
+const cleanupPageSize = 100
+const cleanupPageLimit = 5
+
 func (s storage) purge(now time.Time) bool {
-	ok := true
-	for _, entry := range []struct {
-		table  string
-		cutoff time.Time
-	}{
-		{s.reports, now.AddDate(-1, 0, 0)}, {s.limits, now.Add(-23 * time.Hour)},
-	} {
-		params := url.Values{"queries[]": {
-			`{"method":"lessThan","attribute":"$createdAt","values":["` + entry.cutoff.Format(time.RFC3339) + `"]}`,
-			`{"method":"limit","values":[100]}`,
-		}}
-		status := s.call(http.MethodDelete, s.rows(entry.table)+"?"+params.Encode(), nil, nil)
-		ok = ok && status >= 200 && status < 300
+	reportsOK := s.purgeTable(s.reports, now.AddDate(-1, 0, 0))
+	limitsOK := s.purgeTable(s.limits, now.Add(-23*time.Hour))
+	return reportsOK && limitsOK
+}
+
+func (s storage) purgeTable(table string, cutoff time.Time) bool {
+	path := s.rows(table)
+	createdBefore := cleanupQuery("lessThan", "$createdAt", cutoff.Format(time.RFC3339))
+	queries := []string{createdBefore, cleanupQuery("orderAsc", "$id"), cleanupQuery("limit", "", cleanupPageSize), cleanupQuery("select", "", "$id")}
+	var pages [][]string
+	cursor := ""
+	for range cleanupPageLimit {
+		values := append([]string(nil), queries...)
+		if cursor != "" {
+			values = append(values, cleanupQuery("cursorAfter", "", cursor))
+		}
+		params := url.Values{"queries[]": values, "total": {"false"}}
+		var page struct {
+			Rows []struct {
+				ID string `json:"$id"`
+			} `json:"rows"`
+		}
+		if s.call(http.MethodGet, path+"?"+params.Encode(), nil, &page) != http.StatusOK || page.Rows == nil {
+			return false
+		}
+		if len(page.Rows) == 0 {
+			break
+		}
+		ids := make([]string, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			if row.ID == "" || row.ID <= cursor {
+				return false
+			}
+			cursor = row.ID
+			ids = append(ids, row.ID)
+		}
+		pages = append(pages, ids)
+		if len(ids) < cleanupPageSize {
+			break
+		}
 	}
-	return ok
+
+	// Collect pages before deleting so each cursor row stays available for the next query.
+	for _, ids := range pages {
+		values := make([]any, len(ids))
+		for i, id := range ids {
+			values[i] = id
+		}
+		params := url.Values{"queries[]": {createdBefore, cleanupQuery("equal", "$id", values...)}}
+		status := s.call(http.MethodDelete, path+"?"+params.Encode(), nil, nil)
+		if status < 200 || status >= 300 {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanupQuery(method, attribute string, values ...any) string {
+	query, _ := json.Marshal(struct {
+		Method    string `json:"method"`
+		Attribute string `json:"attribute,omitempty"`
+		Values    []any  `json:"values,omitempty"`
+	}{method, attribute, values})
+	return string(query)
 }

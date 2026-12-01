@@ -2,10 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -13,7 +15,10 @@ import (
 func TestDelivery(t *testing.T) {
 	reports := map[string]report{}
 	counts := map[string]int{}
+	var mu sync.Mutex
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.Header.Get("X-Appwrite-Key") != "test-key" {
 			t.Error("missing server credentials")
 		}
@@ -44,10 +49,18 @@ func TestDelivery(t *testing.T) {
 				return
 			}
 			if table == "reports" {
+				if _, exists := reports[row.RowID]; exists {
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
 				var item report
 				_ = json.Unmarshal(row.Data, &item)
 				reports[row.RowID] = item
 			} else {
+				if _, exists := counts[row.RowID]; exists {
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
 				counts[row.RowID] = 1
 			}
 			w.WriteHeader(201)
@@ -92,5 +105,70 @@ func TestDelivery(t *testing.T) {
 	deliver(429)
 	if len(reports) != 10 {
 		t.Fatalf("stored %d reports, want 10", len(reports))
+	}
+	const size = 30
+	type result struct{ status int }
+	results := make(chan result, size)
+	for index := range size {
+		go func() {
+			request := payload
+			request.RowID = fmt.Sprintf("%032x", index+1)
+			body, _ := json.Marshal(request)
+			status, _, _ := deliverReport(store, strings.Repeat("s", 32), "POST", "192.0.2.20", string(body), now)
+			results <- result{status}
+		}()
+	}
+	accepted := 0
+	for range size {
+		switch response := <-results; response.status {
+		case http.StatusCreated:
+			accepted++
+		case http.StatusTooManyRequests:
+		default:
+			t.Fatalf("unexpected burst status %d", response.status)
+		}
+	}
+	if accepted != 10 {
+		t.Fatalf("burst accepted %d, want 10", accepted)
+	}
+
+}
+
+func TestPurgePagesBeforeDeleting(t *testing.T) {
+	var calls []string
+	cutoff := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries := r.URL.Query()["queries[]"]
+		if !strings.Contains(strings.Join(queries, " "), cutoff.Format(time.RFC3339)) {
+			t.Error("missing explicit retention date")
+		}
+		calls = append(calls, r.Method)
+		if r.Method == http.MethodDelete {
+			if len(queries) != 2 || !strings.Contains(queries[1], "equal") {
+				t.Error("delete must be restricted to the IDs listed on this page")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		rows := make([]map[string]string, 0)
+		if len(calls) == 1 {
+			for i := range cleanupPageSize {
+				rows = append(rows, map[string]string{"$id": fmt.Sprintf("%03d", i)})
+			}
+		} else {
+			if !strings.Contains(strings.Join(queries, " "), cleanupQuery("cursorAfter", "", "099")) {
+				t.Error("second page is missing its cursor")
+			}
+			rows = append(rows, map[string]string{"$id": "100"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"rows": rows})
+	}))
+	defer server.Close()
+	store := storage{server.URL, "project", "test-key", "db", "reports", "limits", server.Client()}
+	if !store.purgeTable("reports", cutoff) {
+		t.Fatal("purge failed")
+	}
+	if want := "GET GET DELETE DELETE"; strings.Join(calls, " ") != want {
+		t.Fatalf("got %v, want %s", calls, want)
 	}
 }
