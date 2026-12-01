@@ -4,7 +4,7 @@ Run `npm run typecheck`, `npm run lint`, and `npm test` on a clean checkout. Use
 
 ## Android dependency baseline
 
-The EAS Android preview build `846f6b6e-661b-438f-9239-ddb91bf6b5a3` finished at commit `cbfdef8`. Its retained logs don't expose resolved ONNX artifact versions. Before pinning changes, capture Gradle dependency reports for the Release runtime classpath and the ONNX module's `extractLibs` configuration. Record the resolved versions for the base runtime, extensions, and QNN when enabled. Resolve the same configurations after pinning to confirm that the default Android build hasn't changed artifacts.
+The EAS Android preview build `846f6b6e-661b-438f-9239-ddb91bf6b5a3` finished at commit `cbfdef8`. The packaged ARM64 runtime and the Maven Central ONNX Runtime 1.32.0 artifact share ELF build ID `840d16a14fcade0d60608c9e9053457c532298c7`. The default runtime is pinned to that version. QNN and extensions were not enabled by the app configuration for this baseline. To qualify the pin and any optional artifacts, capture Gradle dependency reports for the Release runtime classpath and the ONNX module's `extractLibs` configuration. Record the resolved versions for the base runtime, extensions, and QNN when enabled. Resolve the same configurations after pinning to confirm that the default Android build hasn't changed artifacts.
 
 The ONNX patch bridges React Native 0.88 interop and Gradle compatibility. The Expo Audio patch supports background playback and remote transport. When upgrading either package, rerun the associated smoke checks before dropping the patch.
 
