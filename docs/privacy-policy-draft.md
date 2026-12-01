@@ -42,7 +42,7 @@ Local information generally remains on your device until you remove it or uninst
 
 ## Questions and changes
 
-A privacy contact must be added before publication. We will update this policy as our practices change and update the date above. If the app begins collecting additional information or using advertising, analytics, accounts or cloud services, we will describe those changes and obtain consent where required.
+For privacy questions or account deletion requests, contact DivineCanvas at adarshmaurya7@gmail.com. We will update this policy as our practices change and update the date above. If the app begins collecting additional information or using advertising, analytics, accounts or cloud services, we will describe those changes and obtain consent where required.
 
 ---
 
