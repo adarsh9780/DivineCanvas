@@ -57,7 +57,9 @@
     "test:music": "node scripts/check-music-queue.cjs && node scripts/check-music-download.cjs",
     "test:books": "node scripts/check-itihasa.cjs",
     "postinstall": "patch-package",
-    "test:book-db": "python3 scripts/check-itihasa-db.py"
+    "test:book-db": "python3 scripts/check-itihasa-db.py",
+    "test": "node scripts/run-checks.cjs",
+    "test:private-content": "npm run test:books && npm run test:book-db && python3 scripts/check-hindi-alignment-pilot.py"
   },
   "private": true,
   "expo": {
