@@ -2,6 +2,7 @@ import type { DictionaryRepository, OfflineDictionary } from './dictionaryReposi
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { dictionaryIndexFile, installDictionaryIndex, lookupInstalledDictionary, type DictionaryAsset } from './dictionaryAsset';
+import { wordnetPreviewAssetId } from './dictionaryPreview';
 import { englishLookupTerms } from './dictionaryTerms';
 import { findMeanings, validateArchive } from './dictionaryEngine';
 
@@ -11,8 +12,10 @@ const SOURCES = [
 ];
 const ZIP_BYTES = 9_986_555;
 const configuredURL = process.env.EXPO_PUBLIC_WORDNET_SQLITE_URL;
-const sqliteAsset: DictionaryAsset | undefined = configuredURL?.startsWith('https://') ? {
-  id:'wordnet-2025', sourceLanguage:'en', targetLanguage:'en', url:configuredURL,
+const distribution = configuredURL?.startsWith('https://') ? {url:configuredURL}
+  : wordnetPreviewAssetId !== undefined ? {assetId:wordnetPreviewAssetId} : undefined;
+const sqliteAsset: DictionaryAsset | undefined = distribution ? {
+  ...distribution, id:'wordnet-2025', sourceLanguage:'en', targetLanguage:'en',
   bytes:20193280, sha256:'f25d18686fc226416f4985a255e2692e262f1b42bf618422c397f846900223fc',
   lookupTerms:englishLookupTerms,
 } : undefined;

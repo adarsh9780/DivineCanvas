@@ -48,3 +48,6 @@ src/data/*.local.json
 
 # Prepared book database; include only in internal preview builds.
 assets/books/itihasa.local.db
+
+# Generated WordNet database for local iOS verification.
+/resources/dictionary/local-preview/

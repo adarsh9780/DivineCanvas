@@ -1,13 +1,12 @@
 import { Directory, File, Paths } from 'expo-file-system';
-import { openDatabaseAsync } from 'expo-sqlite';
+import { importDatabaseFromAssetAsync, openDatabaseAsync } from 'expo-sqlite';
 import { verifyDictionaryIndex, lookupDictionaryIndex, type DictionaryIdentity, type DictionaryLookupTerms } from './dictionaryIndex';
 
 export type DictionaryAsset = DictionaryIdentity & {
-  url: string;
   bytes: number;
   sha256: string;
   lookupTerms: DictionaryLookupTerms;
-};
+} & ({url:string; assetId?:never} | {assetId:number; url?:never});
 
 function directory() { return new Directory(Paths.document, 'dictionary-indexes'); }
 
@@ -24,10 +23,14 @@ export async function installDictionaryIndex(asset: DictionaryAsset, progress?: 
   const staging = new File(root, stagingName);
   try {
     if (staging.exists) staging.delete();
-    const task = File.createDownloadTask(asset.url, staging, {
-      onProgress: ({bytesWritten}) => progress?.(Math.min(1, bytesWritten / asset.bytes)),
-    });
-    if (!await task.downloadAsync()) throw new Error('Dictionary download was canceled.');
+    if (asset.assetId !== undefined) {
+      await importDatabaseFromAssetAsync(stagingName, {assetId:asset.assetId}, root.uri);
+    } else {
+      const task = File.createDownloadTask(asset.url, staging, {
+        onProgress: ({bytesWritten}) => progress?.(Math.min(1, bytesWritten / asset.bytes)),
+      });
+      if (!await task.downloadAsync()) throw new Error('Dictionary download was canceled.');
+    }
     if (staging.size !== asset.bytes || await staging.digest('SHA-256') !== asset.sha256)
       throw new Error('The dictionary checksum did not match.');
     const database = await openDatabaseAsync(stagingName, {useNewConnection:true}, root.uri);
