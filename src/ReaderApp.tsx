@@ -56,6 +56,7 @@ import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
 import { BooksScreen } from './BooksScreen';
+import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository, BookTextReader } from './bookRepository';
@@ -1259,17 +1260,20 @@ export default function ReaderProvider({
     void speechWork.current.finally(() => voiceSession.dispose()).catch(console.warn);
   }, [voiceSession]);
 
-  useEffect(() => {
-    if (walkthroughVisible || !ready || !textReady || !autoScrollEnabled || readAloud || !appActive || screen !== 'read' || !isBooksActive || readerMenuOpen || reportTarget !== null || editing !== null || dictionaryWord !== null || sharingId !== null || selectedWord !== null || narrating || touchingReader || (index >= passages.length - 1 && !continuationPending)) return;
-    const timer = setTimeout(() => {
-      if (continuationNavigator.current?.advance()) return;
-      const next = index + 1;
-      if (!list.current) return;
-      list.current.scrollToIndex({index:next, animated:true});
-      rememberPosition(next);
-    }, autoScrollSeconds * 1000);
-    return () => clearTimeout(timer);
-  }, [walkthroughVisible, ready, autoScrollEnabled, readAloud, autoScrollSeconds, appActive, screen, isBooksActive, readerMenuOpen, reportTarget, editing, dictionaryWord, sharingId, selectedWord, narrating, touchingReader, index, interactionCount, rememberPosition, passages.length, textReady, continuationPending]);
+  const advanceContinuation = useCallback(() => continuationNavigator.current?.advance(), []);
+  const advancePassage = useCallback((position: number) => {
+    if (!list.current) return;
+    list.current.scrollToIndex({index:position, animated:true});
+    rememberPosition(position);
+  }, [rememberPosition]);
+  const autoScrollFinished = index >= passages.length - 1 && !continuationPending;
+  const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive &&
+    screen === 'read' && isBooksActive && !readerMenuOpen && reportTarget === null && editing === null &&
+    dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
+  useReaderAutoScroll({
+    enabled:autoScrollRunning && textReady, seconds:autoScrollSeconds, position:index,
+    interactionCount, advanceContinuation, advancePassage,
+  });
 
   function jump(i: number) { if (i < 0) return; pendingChapterJump.current=i; rememberPosition(i); setScreen('read'); router.back(); }
   function selectChapter(i:number) {
@@ -1383,8 +1387,6 @@ export default function ReaderProvider({
   const useBookImages = background === 'images';
   const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages[index]?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
   const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
-  const autoScrollFinished = index >= passages.length - 1 && !continuationPending;
-  const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive && screen === 'read' && isBooksActive && !readerMenuOpen && reportTarget === null && editing === null && dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
     account:{ios:'person.crop.circle',android:'account_circle'},
