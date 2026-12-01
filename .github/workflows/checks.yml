@@ -26,9 +26,6 @@ jobs:
 
   backend:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: backend/delete-account
     env:
       GOTOOLCHAIN: go1.23.12
     steps:
@@ -36,3 +33,6 @@ jobs:
         with:
           persist-credentials: false
       - run: go test ./...
+        working-directory: backend/delete-account
+      - run: go test ./...
+        working-directory: backend/translation-reports
