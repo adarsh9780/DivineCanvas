@@ -126,6 +126,24 @@ async function main() {
   assert.equal(waitingPlayer.playing, false, 'A delayed file must not undo a lock-screen pause');
   waitingQueue.dispose();
   assert.equal(nextDisposed, true);
+  const canceledPlayer = new TestPlaylist();
+  let releaseCanceled;
+  let canceledFileDisposed = false;
+  const canceledQueue = new PassageAudioQueue({
+    player: canceledPlayer, start: 3, count: 10,
+    generate: () => new Promise(resolve => { releaseCanceled = resolve; }),
+    beforePlay: async () => { throw new Error('Stopped narration tried to start'); },
+    onPosition: () => { throw new Error('Stopped narration moved the reader'); },
+    onFinish: () => { throw new Error('Stopped narration finished a passage'); },
+    onError: error => { throw error; },
+  });
+  const canceledStart = canceledQueue.start();
+  canceledQueue.dispose();
+  releaseCanceled({ uri: 'stale', dispose: async () => { canceledFileDisposed = true; } });
+  await canceledStart;
+  assert.equal(canceledPlayer.playing, false);
+  assert.equal(canceledPlayer.items.length, 0);
+  assert.equal(canceledFileDisposed, true);
   console.log('PASS: session mode, offline queue, previous/next, bounded cleanup and paused refill.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
