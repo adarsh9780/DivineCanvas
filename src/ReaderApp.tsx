@@ -43,6 +43,7 @@ import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelect
 import { MusicReorderRow } from './MusicReorderRow';
 import { ChapterScrubber } from './ChapterScrubber';
 import { MusicPreview } from './MusicPreview';
+import { ProfileSplitView } from './ProfileSplitView';
 import { ProfileMenu } from './ProfileMenu';
 import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
@@ -1324,7 +1325,6 @@ export default function ReaderProvider({
     </View>
     <Text accessible={false} style={styles.arrow}>›</Text>
   </Pressable>;
-  const profileGroupStyle = {paddingHorizontal:12,borderRadius:16,backgroundColor:colors.white,borderColor:colors.line,borderWidth:StyleSheet.hairlineWidth};
   const renderSettingsPage = (settingsPage:SettingsPage, inSplit = false) => <SafeAreaView style={styles.settingsScreen} edges={!inSplit && settingsPage !== 'menu' ? ['left','right','bottom'] : ['top','left','right','bottom']}>
         {inSplit && (settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <View style={styles.settingsNavigationHeader}>
           {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
@@ -1536,46 +1536,11 @@ export default function ReaderProvider({
           </View></View>
         </ScrollView>}
       </SafeAreaView>;
-  const renderSettings = (settingsPage:SettingsPage) => {
-    if (!isWideIPad) return renderSettingsPage(settingsPage);
-    const currentPage = splitSettingsStack[splitSettingsStack.length-1] ?? 'language';
-    if (currentPage === 'menu') return renderSettingsPage('menu');
-    const selectedPage = currentPage === 'chapter-images' || currentPage === 'chapter-select' ? 'reading' : currentPage;
-    const items = [
-      {page:'account', label:appLanguage==='hi'?'खाता':'Account', icon:'person.crop.circle'},
-      {page:'language', label:t('App language'), icon:'globe'},
-      {page:'reading', label:t('Reading customisation'), icon:'book'},
-      {page:'appearance', label:t('App appearance'), icon:'paintpalette'},
-      {page:'playback', label:t('Reading playback'), icon:'play.circle'},
-      {page:'music', label:t('Music'), icon:'music.note'},
-      {page:'dictionary', label:t('Dictionary'), icon:'character.book.closed'},
-      {page:'downloads', label:t('Downloaded resources'), icon:'arrow.down.circle'},
-      {page:'privacy', label:appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy', icon:'hand.raised'},
-      {page:'walkthroughs', label:appLanguage === 'hi' ? 'परिचय' : 'Walkthroughs', icon:'questionmark.circle'},
-      {page:'credits', label:t('Credits'), icon:'info.circle'},
-    ] as const;
-    return <View style={{flex:1,flexDirection:'row',backgroundColor:colors.paper}}>
-      <SafeAreaView edges={['left','bottom']} style={{width:Math.min(320,width*0.34),backgroundColor:colors.white,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.line}}>
-        <TabSafeAreaView edges={{top:true}} style={{flex:1}}>
-        <ScrollView contentContainerStyle={{paddingHorizontal:12,paddingTop:16,paddingBottom:24}}>
-          <View style={{gap:8}}>
-          <Text accessibilityRole="header" style={{fontSize:22,fontWeight:'700',color:colors.ink,marginBottom:4}}>{profileTitle}</Text>
-          {profileCard}
-          {[items.slice(1,6),items.slice(6,8),items.slice(8)].map(group => <View key={group[0].page} style={profileGroupStyle}>
-            {group.map(item => <Pressable key={item.page} accessibilityRole="button" accessibilityState={{selected:selectedPage===item.page}} onPress={() => {
-            if (selectedPage === item.page && currentPage === item.page) return;
-            setSplitSettingsStack([item.page]);
-          }} style={({pressed}) => ({minHeight:52,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:12,borderRadius:10,backgroundColor:selectedPage===item.page ? colors.line : 'transparent',opacity:pressed ? 0.65 : 1})}>
-            {settingsIcon(item.page)}<Text style={{fontSize:16,fontWeight:selectedPage===item.page?'600':'400',color:colors.ink,flex:1}}>{item.label}</Text>
-          </Pressable>)}
-          </View>)}
-          </View>
-        </ScrollView>
-        </TabSafeAreaView>
-      </SafeAreaView>
-      <View style={{flex:1}}><SafeAreaView edges={['top']}><SectionHeader title={items.find(item => item.page===selectedPage)?.label ?? profileTitle} colors={colors} action={musicControl}/></SafeAreaView>{renderSettingsPage(currentPage,true)}</View>
-    </View>;
-  };
+  const renderSettings = (page: SettingsPage) => isWideIPad
+    ? <ProfileSplitView currentPage={splitSettingsStack.at(-1) ?? 'language'} selectPage={next => setSplitSettingsStack([next])}
+        renderSettingsPage={renderSettingsPage} width={width} appLanguage={appLanguage} colors={colors}
+        profileTitle={profileTitle} profileCard={profileCard} musicControl={musicControl} settingsIcon={settingsIcon} t={t}/>
+    : renderSettingsPage(page);
   const chaptersContent = <View style={{flex:1,backgroundColor:colors.paper}}><FlatList<NavigationItem> data={chapterItems} keyExtractor={item => item.key} contentContainerStyle={{paddingHorizontal:28,paddingBottom:24}} contentInsetAdjustmentBehavior="automatic" renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => selectChapter(item.idx)} style={({pressed}) => [styles.row, pressed && {opacity:0.65}]}><View style={{flex:1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}><View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View><View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View></View>}</View></Pressable>}/></View>;
   const bookInfoContent = <ScrollView contentContainerStyle={{padding:24,gap:16,backgroundColor:colors.white,flexGrow:1}}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("Close book information")} onPress={() => router.back()} style={{alignSelf:'flex-end',padding:12}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} size={20} tintColor={colors.ink}/></Pressable>
