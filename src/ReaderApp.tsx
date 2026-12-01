@@ -23,7 +23,7 @@ import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experiment
 import { MIGRATE_NOTES_SQL } from './verseAnnotations';
 import { PRASHNAVALI_WALKTHROUGH_KEY, READER_WALKTHROUGH_KEY, readerWalkthroughSeen } from './readerWalkthrough';
 import { chapterBackground, chapterImageKey, parseChapterImageOverrides, parseBookImageSeeds, shuffledBookSeed, clearBookImageOverrides, type BookImageSeeds, type ChapterImageOverrides } from './chapterBackgrounds';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { FilterImage } from 'react-native-svg/filter-image';
 import type { Filters } from 'react-native-svg/filter-image';
 import Slider from '@react-native-community/slider';
@@ -55,6 +55,7 @@ import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
+import { BooksScreen } from './BooksScreen';
 import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository, BookTextReader } from './bookRepository';
@@ -1924,38 +1925,12 @@ export default function ReaderProvider({
         const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
-      })()}</>  : view === 'books' ? <><SectionHeader title={t('Books')} colors={colors} action={musicControl}/><View style={styles.section}>
-        <FlatList data={books} ListHeaderComponent={<>{syncBanner}{Platform.OS !== 'web' && <View style={{paddingBottom:8}}>
-          <Pressable accessibilityRole="button" accessibilityState={{busy:checkingBooks}} disabled={checkingBooks} onPress={() => void checkBookCatalog(true)} style={{minHeight:44,justifyContent:'center',alignSelf:'flex-start'}}>
-            <Text style={[styles.downloadCancel, checkingBooks && {color:colors.muted}]}>{checkingBooks ? (appLanguage==='hi'?'जाँच हो रही है…':'Checking for updates…') : (appLanguage==='hi'?'किताबों के अपडेट देखें':'Check for book updates')}</Text>
-          </Pressable>
-          {!!bookCheckStatus && <Text accessibilityLiveRegion="polite" style={styles.bookDetail}>{bookCheckStatus==='failed' ? (appLanguage==='hi'?'जाँच नहीं हो सकी। फिर प्रयास करें।':'Couldn’t check. Try again when online.') : bookCheckStatus==='available' ? (appLanguage==='hi'?'नई किताबें या संस्करण उपलब्ध हैं।':'New books or editions are available below.') : (appLanguage==='hi'?'कोई नया अपडेट नहीं है।':'No new book updates.')}</Text>}
-        </View>}</>} keyExtractor={book => book.id} renderItem={({item}) => {
-          const last = lastByBook[item.id] ? item.passages.find(p => p.id === lastByBook[item.id]) : undefined;
-          const installed = !!installedBooks[item.id];
-          const latest = availableEdition(item.id);
-          const currentEdition = installedBooks[item.id];
-          const update = currentEdition && latest && (latest.version > currentEdition.version ||
-            (latest.version === currentEdition.version && latest.sha256 !== currentEdition.sha256 &&
-              bookRepository.isBundledEdition(latest))) ? latest : undefined;
-          const newBook = !builtInBooks.some(book => book.id === item.id) && !installed;
-          const downloading = bookDownload?.id === item.id;
-          const progress = downloading ? Math.round(bookDownload.progress*100) : 0;
-          return <View style={styles.bookRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${installed ? (appLanguage==='hi' ? 'खोलें' : 'open') : (appLanguage==='hi' ? 'डाउनलोड करें' : 'download')}`} onPress={() => newBook && latest ? showBookUpdate(item, latest) : openBook(item)} onLongPress={() => openBookInfo(item)} style={{flexDirection:'row',alignItems:'center',gap:18,flex:1}}>
-              <View style={{width:76,height:114,borderRadius:5,overflow:'hidden'}}>
-                {item.cover ? <Image source={item.cover} style={styles.bookCover} resizeMode="cover" blurRadius={installed ? 0 : 3} accessibilityIgnoresInvertColors accessible={false}/> : <View style={[styles.bookCover,{alignItems:'center',justifyContent:'center'}]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={29} tintColor={colors.muted}/></View>}
-                {downloading && <View accessibilityRole="progressbar" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'डाउनलोड हो रही है':'downloading'}`} accessibilityValue={{min:0,max:100,now:progress}} style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:'rgba(0,0,0,0.48)',alignItems:'center',justifyContent:'center'}}>{progress===0 || bookDownload.progress>=1 ? <ActivityIndicator color="#fff"/> : <Text style={{color:'#fff',fontSize:17,fontWeight:'700'}}>{downloadProgressLabel(bookDownload.progress,appLanguage==='hi')}</Text>}<View style={{width:48,height:3,backgroundColor:'rgba(255,255,255,0.4)',marginTop:8,borderRadius:2}}><View style={{width:`${progress}%`,height:3,backgroundColor:'#fff',borderRadius:2}}/></View></View>}
-              </View>
-              <View style={{flex:1}}><Text style={styles.bookTitle}>{t(item.title)}</Text><Text style={styles.bookDetail}>{!installed ? `${((latest?.bytes ?? 0)/1000000).toFixed(1)} MB · ${(latest?.languages ?? item.languages).map(lang => t(lang==='hi'?'Hindi':lang==='sa'?'Sanskrit':'English')).join(', ')}` : last ? `${appLanguage==='hi'?'जारी रखें':'Continue'} · ${localChapter(last.chapterTitle)}` : `${item.chapters.length} ${appLanguage==='hi'?'अध्याय':'chapters'}`}</Text>{newBook && <Text style={styles.bookDetail}>{appLanguage==='hi'?'नई किताब':'New book'}</Text>}</View>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'की जानकारी':'information'}`} onPress={() => openBookInfo(item)} style={{width:44,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={24} height={24} viewBox="0 0 24 24" fill={colors.muted}><Circle cx={5} cy={12} r={1.8}/><Circle cx={12} cy={12} r={1.8}/><Circle cx={19} cy={12} r={1.8}/></Svg></Pressable>
-            {downloading ? <Pressable accessibilityRole="button" onPress={() => bookTransfer.current?.abort()} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{t('Cancel')}</Text></Pressable>
-              : update ? <Pressable accessibilityRole="button" onPress={() => showBookUpdate(item, update)} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{appLanguage==='hi'?'अपडेट':'Update'}</Text></Pressable>
-              : !installed ? <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'डाउनलोड करें':'download'}`} accessibilityState={{busy:downloading}} onPress={() => {if (newBook && latest) showBookUpdate(item, latest); else void installBook(item);}} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M12 3v12m-5-5 5 5 5-5M5 19h14"/></Svg></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${appLanguage==='hi'?'खोलें':'open'}`} onPress={() => openBook(item)} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Text accessible={false} style={styles.arrow}>›</Text></Pressable>}
-          </View>;
-        }}/>
-      </View></> : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
+      })()}</>  : view === 'books' ? <BooksScreen books={books} colors={colors} appLanguage={appLanguage} t={t} localChapter={localChapter}
+      musicControl={musicControl} syncBanner={syncBanner} checkingBooks={checkingBooks} bookCheckStatus={bookCheckStatus}
+      checkBookCatalog={checkBookCatalog} lastByBook={lastByBook} installedBooks={installedBooks}
+      availableEdition={availableEdition} isBundledEdition={edition => bookRepository.isBundledEdition(edition)}
+      bookDownload={bookDownload} openBook={openBook} openBookInfo={openBookInfo} showBookUpdate={showBookUpdate}
+      installBook={installBook} cancelDownload={() => bookTransfer.current?.abort()}/> : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : passages.filter(p => Object.hasOwn(saved, p.id) || Object.hasOwn(notes,p.id)).map(p => ({key: p.id, title: (savedText[p.id]?.[language] ?? p[language]) || p.label, detail: notes[p.id] || p.label, progress: undefined, idx: passages.indexOf(p)}))} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
           <View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View>
           <View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View>
         </View>}</View>{view !== 'chapters' && <Text style={styles.arrow}>↗</Text>}</Pressable>}/></View>}
