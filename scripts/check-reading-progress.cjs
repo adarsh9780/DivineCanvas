@@ -49,3 +49,31 @@ assert.deepEqual(chapterReadingProgress(entries,2,'gita:2:1'),{percent:33,label:
 db.close(); fs.rmSync(temp,{recursive:true});
 console.log('PASS: per-book and per-chapter progress survives database reopen, with independent books and notes.');
 console.log('PASS: legacy progress migration validates passages and preserves newer values; chapter progress handles grouped verses.');
+
+async function checkStore() {
+  const storeCode = ts.transpileModule(fs.readFileSync(root + '/src/readingProgressStore.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const storeAPI = {};
+  new Function('exports', 'require', storeCode)(storeAPI, () => api);
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    const store = storeAPI.sqliteReadingProgress({
+      getAllAsync: async sql => sqlite.prepare(sql).all(),
+      runAsync: async (sql, ...args) => sqlite.prepare(sql).run(...args),
+    });
+    await store.save('gita', 1, 'gita:1:2');
+    await store.save('other', 1, 'other:1:1');
+    await store.save('gita', 2, 'gita:2:1');
+    assert.deepEqual(await store.load(), {
+      allLast: {gita:'gita:2:1', other:'other:1:1'},
+      allPositions: {gita:{1:'gita:1:2', 2:'gita:2:1'}, other:{1:'other:1:1'}},
+    });
+    console.log('PASS: the reading progress store restores the latest passage and each chapter independently.');
+  } finally {
+    sqlite.close();
+  }
+}
+
+checkStore().catch(error => { console.error(error); process.exitCode = 1; });
