@@ -3,7 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, LayoutAnimation, Linking, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SQLite from 'expo-sqlite';
-import { useAudioPlaylist, useAudioPlaylistStatus, type AudioSource } from 'expo-audio';
+import { useAudioPlaylist, type AudioSource } from 'expo-audio';
+import { isMusicLoaded, isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
 import * as Haptics from 'expo-haptics';
 import * as Network from 'expo-network';
 import { needsCellularConfirmation, networkOffline, type VoiceDownloadResult } from './speech/voiceDownloadState';
@@ -317,7 +318,7 @@ export default function ReaderProvider({
   const [speechCacheBytes,setSpeechCacheBytes] = useState(0);
   useEffect(() => {const timer=setTimeout(() => {try {pruneSpeechCache(); setSpeechCacheBytes(speechCacheSize());} catch { /* Cache is optional. */ }},0); return () => clearTimeout(timer);}, [pathname]);
   const narrationPlayer = useAudioPlaylist({ updateInterval: 250 });
-  const narrationStatus = useAudioPlaylistStatus(narrationPlayer);
+  const narrationPreparing = usePlaybackStatus(narrationPlayer, isNarrationPreparing);
   const runtimeAvailable = Platform.OS !== 'web' && !!NativeModules.Onnxruntime;
   const [musicDefaultEnabled, setMusicDefaultEnabled] = useState(true);
   const [musicEverywhere, setMusicEverywhere] = useState(false);
@@ -355,13 +356,12 @@ export default function ReaderProvider({
     return uri ? [{ track, source: { uri, name: track.title } as AudioSource }] : [];
   }), [playableMusic]);
   const musicPlayer = useAudioPlaylist({ sources: musicEntries.map(entry => entry.source), loop: 'all' });
-  const reportedMusicStatus = useAudioPlaylistStatus(musicPlayer);
-  const musicStatus = reportedMusicStatus.id === musicPlayer.id ? reportedMusicStatus : musicPlayer.currentStatus;
+  const musicLoaded = usePlaybackStatus(musicPlayer, isMusicLoaded);
   const [musicError, setMusicError] = useState(false);
   const [musicAttempt, setMusicAttempt] = useState(0);
   const musicCanFollowNarration = nativeBackgroundAudio && narrationOwnsControls;
   const musicAllowed = !previewMusic && shouldPlayReadingMusic(readingOpen, appActive, musicCanFollowNarration && readAloud, remoteReadingPaused, playThroughoutApp);
-  const waitingForMusic = ready && musicEnabled && appActive && musicAllowed && !!musicEntries.length && !musicStatus.isLoaded && !musicError;
+  const waitingForMusic = ready && musicEnabled && appActive && musicAllowed && !!musicEntries.length && !musicLoaded && !musicError;
   const musicFailed = musicError;
 
   useEffect(() => {
@@ -1864,7 +1864,7 @@ export default function ReaderProvider({
         {musicRequested ? <Path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/> : <Path d="m16 9 5 6m0-6-5 6"/>}
       </Svg>}
   </Pressable>;
-  const narrationLoading=readAloud && (!narrationStatus.playing || narrationStatus.isBuffering);
+  const narrationLoading=readAloud && narrationPreparing;
   const narrationActionLabel=narrationError ? (appLanguage==='hi'?'पठन में त्रुटि। फिर प्रयास करें':'Read-aloud error. Tap to retry') : narrationLoading ? (appLanguage==='hi'?'पठन तैयार हो रहा है। रद्द करने के लिए छुएँ':'Preparing read-aloud. Tap to cancel') : readAloud ? t("Pause read aloud") : t("Play read aloud");
   const readerHeaderLeft = <Pressable accessibilityRole="button" accessibilityLabel={t("Chapters")} onPress={() => {cancelPendingLanguageTap(); router.push('/chapters');}} style={styles.profileButton}>
           <SymbolView name={{ios:'list.bullet',android:'list',web:'list'}} tintColor={colors.ink} size={23}/>
