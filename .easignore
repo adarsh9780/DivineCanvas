@@ -50,3 +50,6 @@ src/data/*.local.json
 
 # Exclude the old bundled preview database.
 assets/books/itihasa.local.db
+
+# Generated fixture for local iOS tests only.
+/resources/dictionary/local-preview/
