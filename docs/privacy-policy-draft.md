@@ -8,13 +8,13 @@ DivineCanvas is an offline-first reading app. This policy describes the current 
 
 ## Information stored on your device
 
-The app stores your reading position, saved passages and notes, preferences (including language and appearance), and information about downloads on your device. Books, the optional dictionary and voice files are stored on the device after download. If you choose images for reading backgrounds, the app creates local copies and thumbnails of the selected images. We do not receive your notes, reading progress or selected images through these features.
+The app stores your reading position, saved passages and notes, preferences (including language and appearance), and information about downloads on your device. Books, the optional dictionary and voice files are stored on the device after download. If you choose images for reading backgrounds, the app creates local copies and thumbnails of the selected images. Notes, saved passages and selected images stay on your device. Optional reading-position sync is described below.
 
 Your device's operating system or backup provider may include app data in device backups according to your settings. Those backups are governed by the provider's terms and your settings.
 
 ## Downloading content and external services
 
-Books are downloaded from a DivineCanvas GitHub release. The optional English dictionary is downloaded from en-word.net. Optional voice files are downloaded from Hugging Face and GitHub. When you download these files, your device contacts the relevant service directly. Those services and their network providers may receive information needed to handle the request, such as your IP address, requested file, time of request and technical request details, and may retain logs under their own policies. Downloads can use mobile data. Once downloaded, these assets can be used offline.
+The app checks GitHub for book updates. Books are downloaded from a DivineCanvas GitHub release. The optional English dictionary is downloaded from en-word.net. Optional voice files are downloaded from Hugging Face and GitHub. When you download these files, your device contacts the relevant service directly. Those services and their network providers may receive information needed to handle the request, such as your IP address, requested file, time of request and technical request details, and may retain logs under their own policies. Downloads can use mobile data. Once downloaded, these assets can be used offline.
 
 You can choose to open external source and license links. The websites you open handle information according to their own policies.
 
@@ -28,7 +28,13 @@ The downloaded voice model generates speech on your device. Dictionary lookup us
 
 ## Accounts, advertising and analytics
 
-The current version does not ask you to create a DivineCanvas account, and it does not include an advertising or analytics feature. We do not sell your personal information. This does not prevent a download host, operating system, backup provider or sharing destination from processing information under its own policies.
+Reading is available without an account. If you sign in, Appwrite processes your email address and stores your profile name and optional phone number. You can clear your phone number in Account. The number is not used for sign-in, SMS, or translation reports.
+
+If you enable sync, Appwrite receives book and passage IDs and reading timestamps. Turning sync off stops this device from syncing. Use Delete account in Profile to remove your account and its synced positions.
+
+If you report a translation issue, Appwrite receives your message, book and passage IDs, language, and edition. Reports can be sent without signing in. Pending reports stay on the device until delivery. Please leave personal information out of reports.
+
+The app does not include an advertising or analytics feature. We do not sell your personal information. This does not prevent a download host, operating system, backup provider or sharing destination from processing information under its own policies.
 
 ## Retention and deletion
 
