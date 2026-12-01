@@ -57,3 +57,53 @@ func TestDeleteSignedInUser(t *testing.T) {
 		t.Fatalf("valid session returned %d with %d deletions", status, deletions)
 	}
 }
+
+func TestDeleteRetryAfterPartialPositionCleanup(t *testing.T) {
+	const rowsPath = "/tablesdb/books/tables/reading_progress/rows"
+	firstDeleted, secondDeleted, userDeleted := false, false, false
+	failSecond := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/account":
+			fmt.Fprint(w, `{"$id":"current-user"}`)
+		case r.Method == http.MethodGet && r.URL.Path == rowsPath:
+			switch {
+			case !firstDeleted:
+				fmt.Fprint(w, `{"rows":[{"$id":"first"},{"$id":"second"}]}`)
+			case !secondDeleted:
+				fmt.Fprint(w, `{"rows":[{"$id":"second"}]}`)
+			default:
+				fmt.Fprint(w, `{"rows":[]}`)
+			}
+		case r.Method == http.MethodDelete && r.URL.Path == rowsPath+"/first":
+			firstDeleted = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == rowsPath+"/second":
+			if failSecond {
+				failSecond = false
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			secondDeleted = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/users/current-user":
+			if !secondDeleted {
+				t.Error("account must remain available to retry a partial cleanup")
+			}
+			userDeleted = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	deleteUser := func() int { return deleteSignedInUser(server.URL, "project", "session", "dynamic-key", "books") }
+	if status := deleteUser(); status != http.StatusBadGateway || !firstDeleted || secondDeleted || userDeleted {
+		t.Fatalf("partial cleanup returned %d: %t %t %t", status, firstDeleted, secondDeleted, userDeleted)
+	}
+	if status := deleteUser(); status != http.StatusNoContent || !secondDeleted || !userDeleted {
+		t.Fatalf("cleanup retry returned %d: positions cleared %t; user deleted %t", status, secondDeleted, userDeleted)
+	}
+}

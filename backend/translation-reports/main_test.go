@@ -107,31 +107,37 @@ func TestDelivery(t *testing.T) {
 		t.Fatalf("stored %d reports, want 10", len(reports))
 	}
 	const size = 30
-	type result struct{ status int }
-	results := make(chan result, size)
-	for index := range size {
-		go func() {
-			request := payload
-			request.RowID = fmt.Sprintf("%032x", index+1)
-			body, _ := json.Marshal(request)
-			status, _, _ := deliverReport(store, strings.Repeat("s", 32), "POST", "192.0.2.20", string(body), now)
-			results <- result{status}
-		}()
-	}
-	accepted := 0
-	for range size {
-		switch response := <-results; response.status {
-		case http.StatusCreated:
-			accepted++
-		case http.StatusTooManyRequests:
-		default:
-			t.Fatalf("unexpected burst status %d", response.status)
+	burst := func(firstID int, ip func(int) string, want int) {
+		t.Helper()
+		results := make(chan int, size)
+		for index := range size {
+			go func() {
+				request := payload
+				request.RowID = fmt.Sprintf("%032x", firstID+index)
+				body, _ := json.Marshal(request)
+				status, _, _ := deliverReport(store, strings.Repeat("s", 32), "POST", ip(index), string(body), now)
+				results <- status
+			}()
+		}
+		accepted := 0
+		for range size {
+			switch status := <-results; status {
+			case http.StatusCreated:
+				accepted++
+			case http.StatusTooManyRequests:
+			default:
+				t.Fatalf("unexpected burst status %d", status)
+			}
+		}
+		if accepted != want {
+			t.Fatalf("burst accepted %d, want %d", accepted, want)
 		}
 	}
-	if accepted != 10 {
-		t.Fatalf("burst accepted %d, want 10", accepted)
-	}
-
+	burst(1, func(int) string { return "192.0.2.20" }, 10)
+	mu.Lock()
+	counts[bucketID(strings.Repeat("s", 32), now.Truncate(time.Hour), "global")] = 298
+	mu.Unlock()
+	burst(100, func(index int) string { return fmt.Sprintf("198.51.100.%d", index+1) }, 2)
 }
 
 func TestPurgePagesBeforeDeleting(t *testing.T) {
