@@ -43,6 +43,7 @@ import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeM
 import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
 import { MusicReorderRow } from './MusicReorderRow';
 import { ChapterScrubber } from './ChapterScrubber';
+import { MusicControl, MusicControlContext } from './MusicControl';
 import { MusicPreview } from './MusicPreview';
 import { ProfileSplitView } from './ProfileSplitView';
 import { ProfileMenu } from './ProfileMenu';
@@ -291,7 +292,7 @@ export default function ReaderProvider({
   const previewScope=`${pathname}:${isWideIPad ? splitSettingsStack.join('/') : ''}`;
   const [previewState,setPreviewState] = useState<{id:string;scope:string} | null>(null);
   const previewMusic=previewState?.scope===previewScope ? previewState.id : null;
-  const setPreviewMusic=(id:string | null) => setPreviewState(id ? {id,scope:previewScope} : null);
+  const setPreviewMusic=useCallback((id:string | null) => setPreviewState(id ? {id,scope:previewScope} : null),[previewScope]);
   const musicRowLayouts=useRef<Record<string,{y:number;height:number}>>({});
   const [currentMusic,setCurrentMusic] = useState(DEFAULT_MUSIC_ID);
   const musicQueue = useMemo(() => musicOrder.filter(id => downloadedMusic[id]),[musicOrder,downloadedMusic]);
@@ -309,7 +310,7 @@ export default function ReaderProvider({
     musicVolume, narrating, currentMusic, setCurrentMusic,
   });
 
-  function retryMusic() {
+  const retryMusic = useCallback(() => {
     const trackAvailable = hasTrack(currentMusic);
     if (currentMusic !== DEFAULT_MUSIC_ID && !trackAvailable) {
       setDownloadedMusic(current => ({ ...current, [currentMusic]: false }));
@@ -1148,6 +1149,27 @@ export default function ReaderProvider({
   const useBookImages = background === 'images';
   const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages.at(index)?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
   const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
+  const cancelPendingLanguageTap = useCallback(() => {
+    if (pendingLanguageTap.current) clearTimeout(pendingLanguageTap.current.timer);
+    pendingLanguageTap.current=null;
+  }, []);
+  const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
+  const toggleReadingMusic = useCallback(() => {
+    cancelPendingLanguageTap();
+    if (previewMusic) setPreviewMusic(null);
+    if (musicFailed && musicRequested) {retryMusic(); return;}
+    setMusicOverride(musicRequested ? 'paused' : readingOpen ? 'reader' : 'app');
+    if (musicRequested) {
+      pauseMusic();
+      setMusicError(false);
+    }
+  }, [cancelPendingLanguageTap, previewMusic, setPreviewMusic, musicFailed, musicRequested, retryMusic, readingOpen, pauseMusic, setMusicError]);
+  const musicActionLabel = musicFailed && musicRequested ? t("Music unavailable. Tap to retry")
+    : musicRequested ? (appLanguage==='hi'?'संगीत रोकें':'Pause music') : (appLanguage==='hi'?'संगीत चलाएँ':'Play music');
+  const musicControlState = useMemo(() => ({
+    label:musicActionLabel, disabled:!ready, loading:waitingForMusic,
+    failed:musicFailed && musicRequested, playing:musicRequested, toggle:toggleReadingMusic,
+  }), [musicActionLabel, ready, waitingForMusic, musicFailed, musicRequested, toggleReadingMusic]);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
     account:{ios:'person.crop.circle',android:'account_circle'},
@@ -1175,7 +1197,7 @@ export default function ReaderProvider({
           {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
         </View>}
-        {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={musicControl}/>}
+        {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={<MusicControl color={colors.ink}/>}/>}
         {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
           {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined} onSaved={() => {
             if (isWideIPad) setSplitSettingsStack(['menu']);
@@ -1384,7 +1406,7 @@ export default function ReaderProvider({
   const renderSettings = (page: SettingsPage) => isWideIPad
     ? <ProfileSplitView currentPage={splitSettingsStack.at(-1) ?? 'language'} selectPage={next => setSplitSettingsStack([next])}
         renderSettingsPage={renderSettingsPage} width={width} appLanguage={appLanguage} colors={colors}
-        profileTitle={profileTitle} profileCard={profileCard} musicControl={musicControl} settingsIcon={settingsIcon} t={t}/>
+        profileTitle={profileTitle} profileCard={profileCard} settingsIcon={settingsIcon} t={t}/>
     : renderSettingsPage(page);
 
   const bookInfoContent = <ScrollView contentContainerStyle={{padding:24,gap:16,backgroundColor:colors.white,flexGrow:1}}>
@@ -1417,10 +1439,6 @@ export default function ReaderProvider({
           {dictionaryStatus === 'error' && <><Text style={styles.dictionaryBody}>{dictionaryError}</Text><Pressable accessibilityRole="button" onPress={() => dictionaryWord && void showWord(dictionaryWord, dictionaryLanguage, true)} style={[styles.button,styles.buttonPrimary,styles.doneButton]}><Text style={styles.selectedText}>{t("Try again")}</Text></Pressable></>}
           {dictionaryStatus === 'results' && (meanings.length ? meanings.map(group => <View key={group.partOfSpeech} style={styles.dictionaryGroup}><Text style={styles.preferenceLabel}>{group.partOfSpeech}</Text>{group.definitions.map((definition, i) => <Text key={i} style={styles.dictionaryBody}>{i + 1}. {definition}</Text>)}</View>) : <Text style={styles.dictionaryBody}>{t("No definition found for this word.")}</Text>)}
       </ScrollView>;
-  function cancelPendingLanguageTap() {
-    if (pendingLanguageTap.current) clearTimeout(pendingLanguageTap.current.timer);
-    pendingLanguageTap.current=null;
-  }
   function switchReadingLanguage() {
     cancelPendingLanguageTap();
     activeSelection.current=null;
@@ -1429,16 +1447,6 @@ export default function ReaderProvider({
     const next=activeBook.languages[(activeBook.languages.indexOf(language)+1)%activeBook.languages.length];
     setLanguage(next);
     void setting('language',next);
-  }
-  function toggleReadingMusic() {
-    cancelPendingLanguageTap();
-    if (previewMusic) setPreviewMusic(null);
-    if (musicFailed && musicRequested) {retryMusic(); return;}
-    setMusicOverride(musicRequested ? 'paused' : readingOpen ? 'reader' : 'app');
-    if (musicRequested) {
-      pauseMusic();
-      setMusicError(false);
-    }
   }
   function toggleReaderNarration() {
     cancelPendingLanguageTap();
@@ -1470,24 +1478,12 @@ export default function ReaderProvider({
   // Reserve the native back button, chapter button, header margins and a 16-point gap.
   const compactReaderControls=width-insets.left-insets.right < 48+44+languageControlWidth+44*3+8*3+32+16;
   const narrationUnavailable=!windowRows[index];
-  const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
-  const musicActionLabel = musicFailed && musicRequested ? t("Music unavailable. Tap to retry")
-    : musicRequested ? (appLanguage==='hi'?'संगीत रोकें':'Pause music') : (appLanguage==='hi'?'संगीत चलाएँ':'Play music');
-  const musicControl = <Pressable accessibilityRole="button" accessibilityLabel={musicActionLabel}
-    accessibilityState={{disabled:!ready,busy:waitingForMusic}} disabled={!ready} onPress={toggleReadingMusic} style={styles.profileButton}>
-    {waitingForMusic ? <ActivityIndicator color={colors.ink} size="small"/> : musicFailed && musicRequested
-      ? <Text style={{color:colors.ink,fontSize:22,fontWeight:'600'}}>!</Text>
-      : <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-        <Path d="M11 5 6 9H3v6h3l5 4V5Z"/>
-        {musicRequested ? <Path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/> : <Path d="m16 9 5 6m0-6-5 6"/>}
-      </Svg>}
-  </Pressable>;
   const narrationLoading=readAloud && narrationPreparing;
   const narrationActionLabel=narrationError ? (appLanguage==='hi'?'पठन में त्रुटि। फिर प्रयास करें':'Read-aloud error. Tap to retry') : narrationLoading ? (appLanguage==='hi'?'पठन तैयार हो रहा है। रद्द करने के लिए छुएँ':'Preparing read-aloud. Tap to cancel') : readAloud ? t("Pause read aloud") : t("Play read aloud");
   const readerHeaderLeft = <Pressable accessibilityRole="button" accessibilityLabel={t("Chapters")} onPress={() => {cancelPendingLanguageTap(); router.push('/chapters');}} style={styles.profileButton}>
           <SymbolView name={{ios:'list.bullet',android:'list',web:'list'}} tintColor={colors.ink} size={23}/>
         </Pressable>;
-  const readerHeaderRight = <View style={{flexDirection:'row',alignItems:'center',gap:8}}>{compactReaderControls ? <>{Platform.OS==='web' ? <Pressable accessibilityRole="button" accessibilityLabel={`${appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'}: ${narrationActionLabel}`} onPress={() => {cancelPendingLanguageTap(); setWebAudioMenuOpen(true);}} style={styles.profileButton}>{narrationError ? <Text style={{color:'#c53030',fontSize:22,fontWeight:'700'}}>!</Text> : narrationLoading ? <ActivityIndicator color={colors.ink} size="small"/> : <SymbolView name={{ios:'slider.horizontal.3',android:'tune',web:'tune'}} tintColor={colors.ink} size={22}/>}</Pressable> : <View style={{width:44,height:44}}><MenuView title={appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'} style={styles.profileButton} actions={[{id:'music',title:musicActionLabel,attributes:{disabled:!ready}},{id:'narration',title:narrationActionLabel,attributes:{disabled:narrationUnavailable}}]} onOpenMenu={() => {cancelPendingLanguageTap(); setReaderMenuOpen(true);}} onCloseMenu={() => setReaderMenuOpen(false)} onPressAction={event => {setReaderMenuOpen(false); if(event.nativeEvent.event==='music') toggleReadingMusic(); else if(event.nativeEvent.event==='narration') toggleReaderNarration();}}><View accessible accessibilityRole="button" accessibilityLabel={`${appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'}: ${narrationActionLabel}`} style={styles.profileButton}><SymbolView name={{ios:'slider.horizontal.3',android:'tune',web:'tune'}} tintColor={colors.ink} size={22}/></View></MenuView>{(narrationError || narrationLoading) && <View pointerEvents="none" style={{position:'absolute',left:28,top:0,width:18,height:18,borderRadius:9,backgroundColor:colors.paper,alignItems:'center',justifyContent:'center'}}>{narrationError ? <Text style={{color:'#c53030',fontSize:15,fontWeight:'700',lineHeight:18}}>!</Text> : <ActivityIndicator color={colors.accent} size="small"/>}</View>}</View>}</> : <>{musicControl}<Pressable accessibilityRole="button" accessibilityLabel={narrationActionLabel} accessibilityState={{disabled:narrationUnavailable}} disabled={narrationUnavailable} onPress={toggleReaderNarration} style={styles.profileButton}>{narrationError ? <Text style={{color:'#c53030',fontSize:22,fontWeight:'700'}}>!</Text> : narrationLoading ? <ActivityIndicator color={colors.ink} size="small"/> : <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">{readAloud ? <Path d="M9 5v14M15 5v14"/> : <Path d="M8 5v14l11-7L8 5z"/>}</Svg>}</Pressable></>}
+  const readerHeaderRight = <View style={{flexDirection:'row',alignItems:'center',gap:8}}>{compactReaderControls ? <>{Platform.OS==='web' ? <Pressable accessibilityRole="button" accessibilityLabel={`${appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'}: ${narrationActionLabel}`} onPress={() => {cancelPendingLanguageTap(); setWebAudioMenuOpen(true);}} style={styles.profileButton}>{narrationError ? <Text style={{color:'#c53030',fontSize:22,fontWeight:'700'}}>!</Text> : narrationLoading ? <ActivityIndicator color={colors.ink} size="small"/> : <SymbolView name={{ios:'slider.horizontal.3',android:'tune',web:'tune'}} tintColor={colors.ink} size={22}/>}</Pressable> : <View style={{width:44,height:44}}><MenuView title={appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'} style={styles.profileButton} actions={[{id:'music',title:musicActionLabel,attributes:{disabled:!ready}},{id:'narration',title:narrationActionLabel,attributes:{disabled:narrationUnavailable}}]} onOpenMenu={() => {cancelPendingLanguageTap(); setReaderMenuOpen(true);}} onCloseMenu={() => setReaderMenuOpen(false)} onPressAction={event => {setReaderMenuOpen(false); if(event.nativeEvent.event==='music') toggleReadingMusic(); else if(event.nativeEvent.event==='narration') toggleReaderNarration();}}><View accessible accessibilityRole="button" accessibilityLabel={`${appLanguage==='hi'?'ऑडियो नियंत्रण':'Audio controls'}: ${narrationActionLabel}`} style={styles.profileButton}><SymbolView name={{ios:'slider.horizontal.3',android:'tune',web:'tune'}} tintColor={colors.ink} size={22}/></View></MenuView>{(narrationError || narrationLoading) && <View pointerEvents="none" style={{position:'absolute',left:28,top:0,width:18,height:18,borderRadius:9,backgroundColor:colors.paper,alignItems:'center',justifyContent:'center'}}>{narrationError ? <Text style={{color:'#c53030',fontSize:15,fontWeight:'700',lineHeight:18}}>!</Text> : <ActivityIndicator color={colors.accent} size="small"/>}</View>}</View>}</> : <><MusicControl color={colors.ink}/><Pressable accessibilityRole="button" accessibilityLabel={narrationActionLabel} accessibilityState={{disabled:narrationUnavailable}} disabled={narrationUnavailable} onPress={toggleReaderNarration} style={styles.profileButton}>{narrationError ? <Text style={{color:'#c53030',fontSize:22,fontWeight:'700'}}>!</Text> : narrationLoading ? <ActivityIndicator color={colors.ink} size="small"/> : <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">{readAloud ? <Path d="M9 5v14M15 5v14"/> : <Path d="M8 5v14l11-7L8 5z"/>}</Svg>}</Pressable></>}
         <Pressable accessibilityRole="button" accessibilityLabel={`${appLanguage === 'hi' ? 'पाठ की भाषा बदलें। वर्तमान:' : 'Switch reading language. Current:'} ${language === 'en' ? t("English") : language === 'hi' ? t("Hindi") : t("Sanskrit")}`} onPress={switchReadingLanguage} onLayout={event => setLanguageControlWidth(event.nativeEvent.layout.width)} style={styles.language}><Text style={styles.languageText}>{language === 'en' ? t("English ▾") : language === 'hi' ? 'हिन्दी ▾' : 'संस्कृत ▾'}</Text></Pressable>
         {Platform.OS==='web' ? <Pressable accessibilityRole="button" accessibilityLabel={t("Book menu")} accessibilityState={{expanded:readerMenuOpen}} onPress={() => {cancelPendingLanguageTap(); setReaderMenuOpen(true);}} style={styles.profileButton}><Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2.5} strokeLinecap="round"><Path d="M5 12h.01M12 12h.01M19 12h.01"/></Svg></Pressable> : <MenuView
           title={t(activeBook.title)} style={styles.profileButton}
@@ -1543,7 +1539,7 @@ export default function ReaderProvider({
   ) : null;
 
   const booksScreen: BooksScreenProps = {
-    books, colors, appLanguage, t, localChapter, musicControl, syncBanner, checkingBooks, bookCheckStatus,
+    books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks, bookCheckStatus,
     checkBookCatalog, lastByBook, installedBooks, availableEdition,
     isBundledEdition: edition => bookRepository.isBundledEdition(edition),
     bookDownload, openBook, openBookInfo, showBookUpdate, installBook,
@@ -1661,8 +1657,8 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
-  </ReaderSectionsContext.Provider>;
+  return <MusicControlContext.Provider value={musicControlState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
+  </ReaderSectionsContext.Provider></MusicControlContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({
   panel: {padding:16, paddingBottom:8, marginBottom:12, borderRadius:16, borderWidth:StyleSheet.hairlineWidth},

@@ -1,3 +1,4 @@
+import { MusicControl } from './MusicControl';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,14 +19,13 @@ type Props = {
   colors: Palette;
   profileTitle: string;
   profileCard: ReactNode;
-  musicControl: ReactNode;
   settingsIcon(page: ProfileIcon): ReactNode;
   t(text: string): string;
 };
 
 export function ProfileSplitView({
   currentPage, selectPage, renderSettingsPage, width, appLanguage, colors,
-  profileTitle, profileCard, musicControl, settingsIcon, t,
+  profileTitle, profileCard, settingsIcon, t,
 }: Props) {
   const profileGroupStyle = {paddingHorizontal:12,borderRadius:16,backgroundColor:colors.white,borderColor:colors.line,borderWidth:StyleSheet.hairlineWidth};
 
@@ -63,6 +63,6 @@ export function ProfileSplitView({
         </ScrollView>
         </TabSafeAreaView>
       </SafeAreaView>
-      <View style={{flex:1}}><SafeAreaView edges={['top']}><SectionHeader title={items.find(item => item.page===selectedPage)?.label ?? profileTitle} colors={colors} action={musicControl}/></SafeAreaView>{renderSettingsPage(currentPage,true)}</View>
+      <View style={{flex:1}}><SafeAreaView edges={['top']}><SectionHeader title={items.find(item => item.page===selectedPage)?.label ?? profileTitle} colors={colors} action={<MusicControl color={colors.ink}/>}/></SafeAreaView>{renderSettingsPage(currentPage,true)}</View>
     </View>;
 }

@@ -1,3 +1,4 @@
+import { MusicControl } from './MusicControl';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
@@ -14,7 +15,6 @@ export type BooksScreenProps = {
   appLanguage: string;
   t(text: string): string;
   localChapter(title: string): string;
-  musicControl: ReactNode;
   syncBanner: ReactNode;
   checkingBooks: boolean;
   bookCheckStatus: 'current' | 'failed' | 'available' | null;
@@ -32,12 +32,12 @@ export type BooksScreenProps = {
 };
 
 export function BooksScreen({
-  books, colors, appLanguage, t, localChapter, musicControl, syncBanner, checkingBooks, bookCheckStatus,
+  books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks, bookCheckStatus,
   checkBookCatalog, lastByBook, installedBooks, availableEdition, isBundledEdition, bookDownload,
   openBook, openBookInfo, showBookUpdate, installBook, cancelDownload,
 }: BooksScreenProps) {
   const styles = createStyles(colors);
-  return <><SectionHeader title={t('Books')} colors={colors} action={musicControl}/><View style={styles.section}>
+  return <><SectionHeader title={t('Books')} colors={colors} action={<MusicControl color={colors.ink}/>}/><View style={styles.section}>
         <FlatList data={books} ListHeaderComponent={<>{syncBanner}{Platform.OS !== 'web' && <View style={{paddingBottom:8}}>
           <Pressable accessibilityRole="button" accessibilityState={{busy:checkingBooks}} disabled={checkingBooks} onPress={() => void checkBookCatalog(true)} style={{minHeight:44,justifyContent:'center',alignSelf:'flex-start'}}>
             <Text style={[styles.downloadCancel, checkingBooks && {color:colors.muted}]}>{checkingBooks ? (appLanguage==='hi'?'जाँच हो रही है…':'Checking for updates…') : (appLanguage==='hi'?'किताबों के अपडेट देखें':'Check for book updates')}</Text>
