@@ -52,7 +52,8 @@ import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
-import { defaultBookEdition, downloadBook, fetchBookCatalog, installedBookEditions, isBundledBookEdition, openBookDatabase, removeBookFile } from './bookDownloads';
+import { offlineBookRepository } from './bookDownloads';
+import type { BookRepository, BookTextReader } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
 import { books as builtInBooks, catalogBook, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
 import { CHAPTER_POSITION_PREFIX, chapterPositionKey, bookPositionKey, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies, SAVE_POSITION_SQL } from './readingProgress';
@@ -113,7 +114,7 @@ function AutoScrollCountdown({seconds, active, finished, colors}: {seconds: numb
 }
 
 
-export default function ReaderProvider({children}:{children:React.ReactNode}) {
+export default function ReaderProvider({children, bookRepository = offlineBookRepository}:{children:React.ReactNode; bookRepository?:BookRepository}) {
   const {appLanguage, setAppLanguage, t} = useAppLanguage();
   const router = useRouter();
   const pathname = usePathname();
@@ -188,7 +189,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const bookImages = useMemo(() => [...gitaImages, ...uploadedImages.map(image => ({id:image.id, source:{uri:new File(Paths.document, 'book-backgrounds', image.filename).uri}, thumbnail:{uri:new File(Paths.document, 'book-backgrounds', image.thumbFilename ?? image.filename).uri}}))], [uploadedImages]);
   const [screen, setScreen] = useState<Screen>('books');
-  const [installedEditions, setInstalledEditions] = useState(installedBookEditions);
+  const [installedEditions, setInstalledEditions] = useState(() => bookRepository.installedEditions());
   const [remoteEditions, setRemoteEditions] = useState<BookEdition[]>([]);
   const installedBooks = useMemo(() => Object.fromEntries(installedEditions.map(edition => [edition.id, edition])), [installedEditions]);
   const availableBooks = useMemo(() => Object.fromEntries(remoteEditions.map(edition => [edition.id, edition])), [remoteEditions]);
@@ -217,16 +218,16 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     setCheckingBooks(true);
     setBookCheckStatus(null);
     try {
-      const catalog = (await fetchBookCatalog()).filter(edition => builtInBooks.some(book => book.id === edition.id) || !!edition.chapters);
+      const catalog = (await bookRepository.checkForEditions()).filter(edition => builtInBooks.some(book => book.id === edition.id) || !!edition.chapters);
       setRemoteEditions(catalog);
-      const local = new Map(installedBookEditions().map(edition => [edition.id, edition]));
+      const local = new Map(bookRepository.installedEditions().map(edition => [edition.id, edition]));
       if (manual) setBookCheckStatus(catalog.some(edition => {
         const installed = local.get(edition.id);
         return installed ? edition.version > installed.version : !builtInBooks.some(book => book.id === edition.id);
       }) ? 'available' : 'current');
     } catch { if (manual) setBookCheckStatus('failed'); }
     finally { check.pending = false; setCheckingBooks(false); }
-  }, []);
+  }, [bookRepository]);
   useEffect(() => {
     if (pathname !== '/' || screen !== 'books' || Platform.OS === 'web') return;
     const timer = setTimeout(() => void checkBookCatalog(), 0);
@@ -235,7 +236,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   }, [pathname, screen, checkBookCatalog]);
 
   function availableEdition(bookId:string): BookEdition | undefined {
-    const bundled = defaultBookEdition(bookId);
+    const bundled = bookRepository.defaultEdition(bookId);
     const remote = availableBooks[bookId];
     return remote && (!bundled || remote.version > bundled.version) ? remote : bundled;
   }
@@ -440,7 +441,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
   const [notes, setNotes] = useState<Record<string,string>>({});
   const pendingLikes = useRef(new Set<string>());
   const [index, setIndex] = useState(0);
-  const textDbs = useRef<Record<string,Promise<SQLite.SQLiteDatabase>>>({});
+  const textDbs = useRef<Record<string,Promise<BookTextReader>>>({});
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const bookTransfer = useRef<AbortController | null>(null);
   const [bookDownload, setBookDownload] = useState<{id:string; progress:number} | null>(null);
@@ -458,16 +459,16 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     return () => clearTimeout(timer);
   },[walkthroughVisible,walkthroughSeen,screen,pathname,textReady]);
   const getTextDb = useCallback((id:string) => {
-    if (!textDbs.current[id]) textDbs.current[id] = openBookDatabase(id).catch(error => {delete textDbs.current[id]; throw error;});
+    if (!textDbs.current[id]) textDbs.current[id] = bookRepository.open(id).catch(error => {delete textDbs.current[id]; throw error;});
     return textDbs.current[id];
-  }, []);
+  }, [bookRepository]);
   useEffect(() => {
     if (!ready || !installedBooks[activeBookId]) return;
     let cancelled = false;
     (async () => {
       const database = await getTextDb(activeBookId);
-      const rows = await database.getAllAsync<{position:number;en:string;sa:string;hi:string}>('SELECT position, en, sa, hi FROM passages WHERE position BETWEEN ? AND ?', Math.max(0,index-3), index+3);
-      if (!cancelled) {setBookTextError(false); setTextWindow({bookId:activeBookId,rows:Object.fromEntries(rows.map(row => [row.position,{en:row.en,sa:row.sa,hi:row.hi}]))});}
+      const rows = await database.readWindow(Math.max(0,index-3), index+3);
+      if (!cancelled) {setBookTextError(false); setTextWindow({bookId:activeBookId,rows});}
     })().catch(error => {console.warn('Could not load book text', error); if (!cancelled) setBookTextError(true);});
     return () => {cancelled = true;};
   }, [ready, activeBookId, index, installedBooks, getTextDb]);
@@ -477,12 +478,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     const ids = [...new Set([...Object.keys(saved),...Object.keys(notes)])].filter(id => id.startsWith(activeBookId + ':'));
     (async () => {
       const database = await getTextDb(activeBookId);
-      const found: Record<string,{en:string;sa:string;hi:string}> = {};
-      for (let i=0; i<ids.length; i+=100) {
-        const chunk = ids.slice(i,i+100);
-        const rows = await database.getAllAsync<{id:string;en:string;sa:string;hi:string}>(`SELECT id,en,sa,hi FROM passages WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
-        for (const row of rows) found[row.id] = {en:row.en,sa:row.sa,hi:row.hi};
-      }
+      const found = await database.readSaved(ids);
       if (!cancelled) setSavedText(found);
     })().catch(error => console.warn('Could not load saved passage text', error));
     return () => {cancelled = true;};
@@ -1235,9 +1231,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
             const voice = engine.info.voices.find(candidate => candidate.id===choice.voiceId && candidate.languages.includes(language));
             if (!voice) throw new Error(t('No voice is available for this language.'));
             const database = await getTextDb(activeBookId);
-            const row = await database.getFirstAsync<{en:string;hi:string;sa:string}>(
-              'SELECT en, hi, sa FROM passages WHERE position = ?', position
-            );
+            const row = await database.readAt(position);
             if (signal.aborted) throw new Error('Speech cancelled.');
             if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
             return cachedSpeech(engine, { text: row[language], language, voiceId: voice.id, rate:choice.rate, expressiveness:choice.model==='ninada'?choice.expressiveness:undefined }, signal);
@@ -1404,9 +1398,9 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
     try {
       const previous = textDbs.current[book.id];
       delete textDbs.current[book.id];
-      if (previous) await (await previous).closeAsync();
-      await downloadBook(compatibleBook, edition, progress => setBookDownload({id:book.id, progress}), controller.signal);
-      setInstalledEditions(installedBookEditions());
+      if (previous) await (await previous).close();
+      await bookRepository.install(compatibleBook, edition, progress => setBookDownload({id:book.id, progress}), controller.signal);
+      setInstalledEditions(bookRepository.installedEditions());
       setTextWindow(current => current.bookId === book.id ? {bookId:'',rows:{}} : current);
       if (startReading) openBook(compatibleBook, true, true);
     } catch (error) {
@@ -1434,9 +1428,9 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
         if (bookTransfer.current) return;
         try {
           const promise=textDbs.current[book.id]; delete textDbs.current[book.id];
-          if (promise) await (await promise).closeAsync();
-          removeBookFile(book.id);
-          setInstalledEditions(installedBookEditions());
+          if (promise) await (await promise).close();
+          bookRepository.remove(book.id);
+          setInstalledEditions(bookRepository.installedEditions());
           setTextWindow({bookId:'',rows:{}});
         } catch {Alert.alert(t("Could not remove download"), t("Please try again."));}
       })();}},
@@ -2000,7 +1994,7 @@ export default function ReaderProvider({children}:{children:React.ReactNode}) {
           const currentEdition = installedBooks[item.id];
           const update = currentEdition && latest && (latest.version > currentEdition.version ||
             (latest.version === currentEdition.version && latest.sha256 !== currentEdition.sha256 &&
-              isBundledBookEdition(latest))) ? latest : undefined;
+              bookRepository.isBundledEdition(latest))) ? latest : undefined;
           const newBook = !builtInBooks.some(book => book.id === item.id) && !installed;
           const downloading = bookDownload?.id === item.id;
           const progress = downloading ? Math.round(bookDownload.progress*100) : 0;

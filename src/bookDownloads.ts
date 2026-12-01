@@ -1,3 +1,5 @@
+import type { BookRepository } from './bookRepository';
+import { sqliteBookText } from './sqliteBookText';
 import { editionURL, parseCatalog, parseEdition, catalogURL, type BookEdition } from './bookCatalog';
 import { hindiBookPreview } from './hindiBookPreview';
 import { transferFraction } from './downloadProgress';
@@ -170,3 +172,13 @@ export function removeBookFile(id:string):void {
     if (file.exists) file.delete();
   }
 }
+
+export const offlineBookRepository: BookRepository = {
+  checkForEditions: fetchBookCatalog,
+  installedEditions: installedBookEditions,
+  defaultEdition: defaultBookEdition,
+  isBundledEdition: isBundledBookEdition,
+  install: downloadBook,
+  async open(id) { return sqliteBookText(await openBookDatabase(id)); },
+  remove: removeBookFile,
+};
