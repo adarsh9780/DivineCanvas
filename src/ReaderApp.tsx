@@ -60,8 +60,9 @@ import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository, BookTextReader } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
-import { books as builtInBooks, catalogBook, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
-import { CHAPTER_POSITION_PREFIX, chapterPositionKey, bookPositionKey, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies, SAVE_POSITION_SQL } from './readingProgress';
+import { catalogBook, GITA_BOOK_ID, type Book, type Passage, migrateLegacyPassageId } from './book';
+import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
+import { CHAPTER_POSITION_PREFIX, chapterResumeIndex, chapterBounds, chapterReadingProgress, legacyGitaPositionCopies } from './readingProgress';
 
 import { backgrounds, backgroundLabels, palettes, fontSizes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
 
@@ -120,8 +121,8 @@ function AutoScrollCountdown({seconds, active, finished, colors}: {seconds: numb
 
 
 export default function ReaderProvider({
-  children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession,
-}: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository; createVoiceSession?: () => ModelSession}) {
+  children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession, createProgressStore = sqliteReadingProgress,
+}: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository; createVoiceSession?: () => ModelSession; createProgressStore?: (database: SQLite.SQLiteDatabase) => ReadingProgressStore}) {
   const englishDictionary = dictionaryRepository.forPair('en', 'en');
   const {appLanguage, setAppLanguage, t} = useAppLanguage();
   const router = useRouter();
@@ -515,19 +516,7 @@ export default function ReaderProvider({
       }
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
       const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
-      const allPositions: Record<string, Record<number, string>> = {};
-      const allLast: Record<string, string> = {};
-      const positionRows = await database.getAllAsync<{key:string;value:string}>(
-        "SELECT key,value FROM settings WHERE key LIKE 'book-position:%' OR key LIKE 'chapter-position:%'",
-      );
-      for (const {key,value} of positionRows) {
-        const book = /^book-position:([a-z0-9-]+)$/.exec(key);
-        if (book && value.startsWith(book[1] + ':')) allLast[book[1]] = value;
-        const chapter = /^chapter-position:([a-z0-9-]+):([1-9][0-9]*)$/.exec(key);
-        if (chapter && value.startsWith(chapter[1] + ':')) {
-          (allPositions[chapter[1]] ??= {})[Number(chapter[2])] = value;
-        }
-      }
+      const {allPositions, allLast} = await createProgressStore(database).load();
       setPositionsByBook(allPositions);
       setLastByBook(allLast);
       setActiveBookId(selectedBook.id);
@@ -586,7 +575,7 @@ export default function ReaderProvider({
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t]);
+  })(); }, [t, createProgressStore]);
 
   const setting = useCallback(async (key: string, value: string) => { await db.current?.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', key, value); }, []);
   const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
@@ -861,7 +850,7 @@ export default function ReaderProvider({
             );
             if (lifecycle.signal.aborted || positionRevision.current.get(book.id) !== revision || (saved && saved.updatedAt >= remote.updatedAt)) continue;
             // The open reader stays on its current verse. Future opens use the synced position.
-            await database.runAsync(SAVE_POSITION_SQL, bookPositionKey(book.id), passage.id, chapterPositionKey(book.id, passage.chapter), passage.id);
+            await createProgressStore(database).save(book.id, passage.chapter, passage.id);
             await database.runAsync(RECORD_SYNC_POSITION, profileUserId, book.id, passage.id, remote.updatedAt, 0);
             if (lifecycle.signal.aborted) return;
             if (positionRevision.current.get(book.id) !== revision) continue;
@@ -877,7 +866,7 @@ export default function ReaderProvider({
     void sync();
     const timer = setInterval(() => void sync(), READING_SYNC_INTERVAL);
     return () => { lifecycle.abort(); clearInterval(timer); };
-  }, [ready, appActive, readingSyncEnabled, profileUserId, books]);
+  }, [ready, appActive, readingSyncEnabled, profileUserId, books, createProgressStore]);
 
   const rememberPosition = useCallback((i: number) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
@@ -895,7 +884,7 @@ export default function ReaderProvider({
     const syncTimestamp = Date.now();
     // Keep rapid swipes in order; both positions are saved in one atomic statement.
     positionWrites.current = positionWrites.current.then(async () => {
-      await database.runAsync(SAVE_POSITION_SQL, bookPositionKey(book.id), passage.id, chapterPositionKey(book.id, passage.chapter), passage.id);
+      await createProgressStore(database).save(book.id, passage.chapter, passage.id);
       if (readingSyncEnabled && profileUserId && i !== previousIndex) {
         try {
           const consent = await database.getFirstAsync<{value:string}>('SELECT value FROM settings WHERE key = ?', readingSyncPreferenceKey(profileUserId));
@@ -903,7 +892,7 @@ export default function ReaderProvider({
         } catch { /* The offline position has already been saved. */ }
       }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, books, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
+  }, [activeBookId, books, createProgressStore, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
