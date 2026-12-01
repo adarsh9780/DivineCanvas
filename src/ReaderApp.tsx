@@ -52,11 +52,11 @@ import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadByte
 import { createModelSession, type ModelSession } from './speech/modelSession';
 import { PassageAudioQueue } from './readingAudioSession';
 import { voiceLabInstalled } from './speech/voiceLab';
+import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, clearSpeechCache, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
 import { isDoubleTap, selectedLookupWord, segmentPassage, selectionRange, type Tap, type TextSegment } from './lookupGesture';
-import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
@@ -228,7 +228,7 @@ export default function ReaderProvider({
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
   const savedFromReaderMenu = useRef(false);
-  const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setReaderMenuOpen]);
+  const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setScreen, setImmersive, setReaderMenuOpen]);
   const settingsScrollPositions = useRef<Record<string,number>>({});
   function settingsScrollProps(page:string) {return {contentOffset:{x:0,y:settingsScrollPositions.current[page] ?? 0},scrollEventThrottle:16,onScroll:(event:NativeSyntheticEvent<NativeScrollEvent>) => {settingsScrollPositions.current[page]=Math.max(0,event.nativeEvent.contentOffset.y);}};}
   const [activeBookId, setActiveBookId] = useState(GITA_BOOK_ID);
@@ -271,8 +271,9 @@ export default function ReaderProvider({
   const speechDownloadAbort = useRef<AbortController | null>(null);
   const [voiceDownload, setVoiceDownload] = useState<number | null>(null);
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
-  const [dictionaryInstalled, setDictionaryInstalled] = useState(() => !!englishDictionary?.available());
-  const [dictionaryDownload, setDictionaryDownload] = useState<number | null>(null);
+  const {dictionaryWord, dictionaryLanguage, dictionaryStatus, dictionaryError, meanings,
+    dictionaryInstalled, dictionaryDownload, clearDictionary, showWord, installEnglishDictionary, removeEnglishDictionary} =
+    useDictionaryLookup(dictionaryRepository, appLanguage, () => router.push('/dictionary-sheet'));
   const [narrating, setNarrating] = useState(false);
   const [narrationError,setNarrationError] = useState(false);
   const [speechCacheBytes,setSpeechCacheBytes] = useState(0);
@@ -405,13 +406,7 @@ export default function ReaderProvider({
   const protectSelectionUntil = useRef(0);
   const touchStart = useRef<{x:number; y:number; time:number; selection:NonNullable<typeof activeSelection.current>} | null>(null);
   const [selectedWord, setSelectedWord] = useState<typeof activeSelection.current>(null);
-  const [dictionaryWord, setDictionaryWord] = useState<string | null>(null);
-  const [dictionaryLanguage, setDictionaryLanguage] = useState<'en' | 'hi' | 'sa'>('en');
-  const [dictionaryStatus, setDictionaryStatus] = useState<'prompt' | 'loading' | 'results' | 'error' | 'unsupported'>('prompt');
-  const [dictionaryError, setDictionaryError] = useState('');
-  const [meanings, setMeanings] = useState<DictionaryMeaning[]>([]);
   const [showDictionaryLicense, setShowDictionaryLicense] = useState(false);
-  const dictionaryRequest = useRef(0);
   const [readerHeight, setReaderHeight] = useState(Math.max(200, height - 180));
 
   useEffect(() => { (async () => {
@@ -793,33 +788,7 @@ export default function ReaderProvider({
     }
   }
   function closeDictionary() { router.back(); }
-  function clearDictionary() { dictionaryRequest.current++; setDictionaryWord(null); }
   function openBookInfo(book:Book) { setBookInfo(book); router.push('/book-info'); }
-  async function showWord(word: string, lang: 'en' | 'hi' | 'sa', download = false) {
-    if (dictionaryWord === null) router.push('/dictionary-sheet');
-    const request = ++dictionaryRequest.current;
-    setDictionaryWord(word); setDictionaryLanguage(lang);
-    const dictionary = dictionaryRepository.forPair(lang, 'en');
-    if (!dictionary || Platform.OS === 'web') { setDictionaryStatus('unsupported'); return; }
-    if (!download && !dictionary.available()) { setDictionaryStatus('prompt'); return; }
-    setDictionaryStatus('loading');
-    try {
-      if (download) {
-        setDictionaryDownload(0);
-        try { await dictionary.install(setDictionaryDownload); setDictionaryInstalled(true); }
-        finally { setDictionaryDownload(null); }
-      }
-      // Let the loading indicator render before processing the downloaded archive.
-      await new Promise<void>(resolve => setTimeout(resolve, 50));
-      const result = await dictionary.lookup(word);
-      if (request === dictionaryRequest.current) { setMeanings(result); setDictionaryStatus('results'); }
-    } catch {
-      if (request === dictionaryRequest.current) {
-        setDictionaryError(download ? (appLanguage === 'hi' ? 'डाउनलोड नहीं हो सका। इंटरनेट जाँचकर फिर प्रयास करें।' : 'Download failed. Check your connection and try again.') : (appLanguage === 'hi' ? 'शब्दकोश नहीं खुल सका। कृपया फिर प्रयास करें।' : 'Could not open the dictionary. Please try again.'));
-        setDictionaryStatus('error');
-      }
-    }
-  }
   function selectPassageWord(passage: Passage, segment: TextSegment, x: number, y: number, time: number) {
     protectSelectionUntil.current = time + 500;
     const nextTap = {time, x, y, passageId:`${passage.id}:${segment.start}`};
@@ -960,15 +929,13 @@ export default function ReaderProvider({
     ]);
   }
   function deleteDictionary() {
-    try {englishDictionary?.remove(); setDictionaryInstalled(false);}
+    try {removeEnglishDictionary();}
     catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
   }
   async function installDictionaryFromSettings() {
     if (dictionaryDownload !== null || dictionaryInstalled) return;
-    setDictionaryDownload(0);
-    try { if (!englishDictionary) return; await englishDictionary.install(setDictionaryDownload); setDictionaryInstalled(true); }
+    try { await installEnglishDictionary(); }
     catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
-    finally { setDictionaryDownload(null); }
   }
   async function removeModel(model:VoiceModel) {
     if(speechDownloadAbort.current || Object.values(voiceSelections).some(choice=>choice.model===model || (model==='paradee' && choice.model==='kokoro')))return;
