@@ -4,7 +4,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
+import { openAppDatabase, saveAppSetting } from './appDatabase';
 import { useAudioPlayer } from 'expo-audio';
 import dataset from './data/prashnavali.json';
 import { useAppLanguage } from './AppLanguage';
@@ -74,8 +75,7 @@ export default function PrashnavaliScreen() {
   useEffect(() => {
     let live = true;
     (async () => {
-      const db = await SQLite.openDatabaseAsync('kgram.db');
-      await db.execAsync('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+      const db = await openAppDatabase();
       const rows = await db.getAllAsync<{key:string;value:string}>("SELECT key,value FROM settings WHERE key IN ('prashnavali-sound','prashnavali-vibration','prashnavali-walkthrough-seen')");
       if (!live) return;
       settingsDb.current = db;
@@ -96,7 +96,7 @@ export default function PrashnavaliScreen() {
     if (walkthroughSaving || !settingsDb.current) return;
     setWalkthroughSaving(true);
     try {
-      await settingsDb.current.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)',PRASHNAVALI_WALKTHROUGH_KEY,'true');
+      await saveAppSetting(PRASHNAVALI_WALKTHROUGH_KEY,'true');
       setWalkthroughVisible(false);
     } catch {Alert.alert(appLanguage==='hi'?'सहेजा नहीं जा सका':'Could not save',appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.');}
     finally {setWalkthroughSaving(false);}

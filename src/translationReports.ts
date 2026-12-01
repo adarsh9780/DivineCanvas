@@ -29,9 +29,18 @@ export const CREATE_REPORT_QUEUE = `
   CREATE TABLE IF NOT EXISTS translation_report_queue (
     id TEXT PRIMARY KEY NOT NULL,
     payload TEXT NOT NULL,
-    rejected INTEGER NOT NULL DEFAULT 0
+    rejected INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_retry_at INTEGER NOT NULL DEFAULT 0
   );
 `;
+
+export async function migrateTranslationReportQueue(database: SQLiteDatabase) {
+  const columns = await database.getAllAsync<{name: string}>('PRAGMA table_info(translation_report_queue)');
+  const names = new Set(columns.map(column => column.name));
+  if (!names.has('attempts')) await database.execAsync('ALTER TABLE translation_report_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+  if (!names.has('next_retry_at')) await database.execAsync('ALTER TABLE translation_report_queue ADD COLUMN next_retry_at INTEGER NOT NULL DEFAULT 0');
+}
 
 export async function queueTranslationReport(database: SQLiteDatabase, report: TranslationReport) {
   const message = report.message.trim();
@@ -46,31 +55,36 @@ export async function queueTranslationReport(database: SQLiteDatabase, report: T
 
 const MAX_BACKOFF_MS = 15 * 60_000;
 let flushing = false;
-let failureCount = 0;
-let retryAt = 0;
-
-function deferRetry(retryAfter?: string | null) {
+async function deferRetry(database: SQLiteDatabase, id: string, attempts: number, retryAfter?: string | null) {
   const now = Date.now();
-  const exponential = Math.min(MAX_BACKOFF_MS, 30_000 * 2 ** failureCount);
-  failureCount = Math.min(failureCount + 1, 5);
+  const exponential = Math.min(MAX_BACKOFF_MS, 30_000 * 2 ** Math.min(attempts, 5));
   const requested = retryAfter && /^\d+$/.test(retryAfter)
     ? Number(retryAfter) * 1000
     : retryAfter ? Date.parse(retryAfter) - now : 0;
   const serverDelay = Number.isFinite(requested) ? Math.max(0, requested) : 0;
-  retryAt = Math.max(retryAt, now + Math.max(exponential, serverDelay));
+  await database.runAsync(
+    'UPDATE translation_report_queue SET attempts = ?, next_retry_at = ? WHERE id = ?',
+    Math.min(attempts + 1, 5), now + Math.max(exponential, serverDelay), id,
+  );
 }
+
+type PendingReport = {id: string; payload: string; attempts: number};
 export async function flushTranslationReports(database: SQLiteDatabase, reportId?: string): Promise<'sent' | 'queued' | 'rejected'> {
-  if (!translationReportsURL || flushing || Date.now() < retryAt) return 'queued';
+  if (!translationReportsURL || flushing) return 'queued';
   flushing = true;
   try {
+    const delay = await database.getFirstAsync<{until:number | null}>(
+      'SELECT MAX(next_retry_at) AS until FROM translation_report_queue WHERE rejected = 0',
+    );
+    if (delay?.until && Date.now() < delay.until) return 'queued';
     const batch = reportId
-      ? await database.getAllAsync<{ id: string; payload: string }>(
-        'SELECT id, payload FROM translation_report_queue WHERE id = ? AND rejected = 0', reportId,
+      ? await database.getAllAsync<PendingReport>(
+        'SELECT id, payload, attempts FROM translation_report_queue WHERE id = ? AND rejected = 0', reportId,
       )
-      : await database.getAllAsync<{ id: string; payload: string }>(
-        'SELECT id, payload FROM translation_report_queue WHERE rejected = 0 ORDER BY rowid LIMIT 10',
+      : await database.getAllAsync<PendingReport>(
+        'SELECT id, payload, attempts FROM translation_report_queue WHERE rejected = 0 ORDER BY rowid LIMIT 10',
       );
-    for (const { id, payload } of batch) {
+    for (const { id, payload, attempts } of batch) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
@@ -84,19 +98,17 @@ export async function flushTranslationReports(database: SQLiteDatabase, reportId
         });
         const error = !response.ok ? await response.json().catch(() => null) : null;
         if (response.ok || error?.type === 'row_already_exists' || error?.type === 'document_already_exists') {
-          failureCount = 0;
-          retryAt = 0;
           await database.runAsync('DELETE FROM translation_report_queue WHERE id = ?', id);
           if (reportId) return 'sent';
         } else if ([400, 413, 422].includes(response.status) || response.status === 409) {
           await database.runAsync('UPDATE translation_report_queue SET rejected = 1 WHERE id = ?', id);
           if (reportId) return 'rejected';
         } else {
-          deferRetry(response.headers.get('Retry-After'));
+          await deferRetry(database, id, attempts, response.headers.get('Retry-After'));
           break;
         }
       } catch {
-        deferRetry();
+        await deferRetry(database, id, attempts);
         break;
       } finally {
         clearTimeout(timeout);

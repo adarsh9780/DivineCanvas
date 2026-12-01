@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
+import { openAppDatabase, saveAppSetting } from './appDatabase';
 import { translate, type AppLanguage } from './uiTranslations';
 
 type LanguageContext = {appLanguage:AppLanguage; setAppLanguage:(value:AppLanguage)=>Promise<void>; t:(english:string)=>string};
@@ -14,8 +15,7 @@ export function AppLanguageProvider({children}:{children:React.ReactNode}) {
   useEffect(() => {
     let live=true;
     (async () => {
-      const db=await SQLite.openDatabaseAsync('kgram.db');
-      await db.execAsync('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+      const db=await openAppDatabase();
       const row=await db.getFirstAsync<{value:string}>('SELECT value FROM settings WHERE key = ?', 'app-language');
       if (live) {database.current=db; if (row?.value==='hi') {languageRef.current='hi'; setLanguage('hi');}}
     })().catch(error => console.warn('Could not load app language',error)).finally(() => {if (live) setReady(true);});
@@ -24,7 +24,7 @@ export function AppLanguageProvider({children}:{children:React.ReactNode}) {
   const setAppLanguage = useCallback(async (value:AppLanguage) => {
     if (!database.current) {Alert.alert('Unable to save language', 'Please restart the app and try again.'); return;}
     writes.current = writes.current.catch(() => {}).then(async () => {
-      await database.current!.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)','app-language',value);
+      await saveAppSetting('app-language',value);
       languageRef.current=value; setLanguage(value);
     });
     try {await writes.current;} catch {Alert.alert(value==='hi' ? 'भाषा सहेजी नहीं जा सकी' : 'Unable to save language',value==='hi' ? 'कृपया फिर प्रयास करें।' : 'Please try again.');}

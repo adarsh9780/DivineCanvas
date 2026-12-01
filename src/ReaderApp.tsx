@@ -2,7 +2,8 @@ import { downloadProgressLabel, transferFraction } from './downloadProgress';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, VirtualizedList, Image, LayoutAnimation, Linking, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
+import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
 import { useAudioPlaylist } from 'expo-audio';
 import { useMusicPlayback } from './useMusicPlayback';
 import { useNarrationTransport } from './useNarrationTransport';
@@ -22,7 +23,6 @@ import { accessibilityValue as swiftAccessibilityValue, padding as swiftPadding 
 import { semantics as composeSemantics } from '@expo/ui/jetpack-compose/modifiers';
 import { SymbolView } from 'expo-symbols';
 import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experimental';
-import { MIGRATE_NOTES_SQL } from './verseAnnotations';
 import { PRASHNAVALI_WALKTHROUGH_KEY, READER_WALKTHROUGH_KEY, readerWalkthroughSeen } from './readerWalkthrough';
 import { chapterBackground, chapterImageKey, parseChapterImageOverrides, parseBookImageSeeds, shuffledBookSeed, clearBookImageOverrides, type BookImageSeeds, type ChapterImageOverrides } from './chapterBackgrounds';
 import Svg, { Path } from 'react-native-svg';
@@ -34,11 +34,11 @@ import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
 import { useReadingPositionSync } from './useReadingPositionSync';
-import { CREATE_READING_SYNC, readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
+import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
 import { AccountSettings } from './AccountSettings';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
-import { CREATE_REPORT_QUEUE, flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
+import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
 import { MusicReorderRow } from './MusicReorderRow';
@@ -63,13 +63,14 @@ import { PassageBody } from './PassageBody';
 import type { BooksScreenProps } from './BooksScreen';
 import { ReaderPassageText } from './ReaderPassageText';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
+import { useBookText } from './useBookText';
 import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
-import type { BookRepository, BookTextReader } from './bookRepository';
+import type { BookRepository } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
-import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage, migrateLegacyPassageId } from './book';
+import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
-import { CHAPTER_POSITION_PREFIX, chapterReadingProgress, legacyGitaPositionCopies } from './readingProgress';
+import { chapterReadingProgress } from './readingProgress';
 
 import { backgrounds, backgroundLabels, palettes, fontSizes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
 
@@ -317,7 +318,7 @@ export default function ReaderProvider({
       return;
     }
     retryPlayback();
-  }
+  }, [appLanguage, currentMusic, hasTrack, retryPlayback]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
@@ -330,20 +331,12 @@ export default function ReaderProvider({
   const [notes, setNotes] = useState<Record<string,string>>({});
   const pendingLikes = useRef(new Set<string>());
   const [index, setIndex] = useState(0);
-  const textDbs = useRef<Record<string,Promise<BookTextReader>>>({});
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const bookTransfer = useRef<AbortController | null>(null);
   const [bookDownload, setBookDownload] = useState<{id:string; progress:number} | null>(null);
-  const [textWindow, setTextWindow] = useState<{bookId:string; rows:Record<number,{en:string;sa:string;hi:string}>}>({bookId:'',rows:{}});
-  const [savedText, setSavedText] = useState<Record<string,{en:string;sa:string;hi:string}>>({});
-  const [bookTextError, setBookTextError] = useState(false);
-  const windowRows = textWindow.bookId === activeBookId ? textWindow.rows : {};
-  const currentText = windowRows[index];
-  const currentPassage = useMemo(() => {
-    // All registered books contain at least one passage. Use the first when switching books.
-    const passage = passages.at(index) ?? passages.at(0)!;
-    return currentText ? {...passage, ...currentText} : passage;
-  }, [passages, index, currentText]);
+  const {openText, closeText, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
+    useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
+      savedVisible:screen==='saved', saved, notes});
   const textReady = !!currentText;
   useEffect(() => {
     if (!walkthroughVisible || walkthroughSeen || screen !== 'read' || pathname !== '/reader' || !textReady) return;
@@ -351,32 +344,6 @@ export default function ReaderProvider({
     const timer=setTimeout(() => setWalkthroughSheetOpen(true), 700);
     return () => clearTimeout(timer);
   },[walkthroughVisible,walkthroughSeen,screen,pathname,textReady]);
-  const getTextDb = useCallback((id:string) => {
-    if (!textDbs.current[id]) textDbs.current[id] = bookRepository.open(id).catch(error => {delete textDbs.current[id]; throw error;});
-    return textDbs.current[id];
-  }, [bookRepository]);
-  useEffect(() => {
-    if (!ready || !installedBooks[activeBookId]) return;
-    let cancelled = false;
-    (async () => {
-      const database = await getTextDb(activeBookId);
-      const rows = await database.readWindow(Math.max(0,index-3), index+3);
-      if (!cancelled) {setBookTextError(false); setTextWindow({bookId:activeBookId,rows});}
-    })().catch(error => {console.warn('Could not load book text', error); if (!cancelled) setBookTextError(true);});
-    return () => {cancelled = true;};
-  }, [ready, activeBookId, index, installedBooks, getTextDb]);
-  useEffect(() => {
-    if (screen !== 'saved' || !installedBooks[activeBookId]) return;
-    let cancelled = false;
-    const ids = [...new Set([...Object.keys(saved),...Object.keys(notes)])].filter(id => id.startsWith(activeBookId + ':'));
-    (async () => {
-      const database = await getTextDb(activeBookId);
-      const found = await database.readSaved(ids);
-      if (!cancelled) setSavedText(found);
-    })().catch(error => console.warn('Could not load saved passage text', error));
-    return () => {cancelled = true;};
-  }, [screen, activeBookId, saved, notes, installedBooks, getTextDb]);
-
   const [language, setLanguage] = useState<'en' | 'hi' | 'sa'>('hi');
   const voiceInstalled=Platform.OS!=='web' && modelRevision>=0 && modelInstalled(voiceSelections[language].model);
   const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
@@ -411,42 +378,12 @@ export default function ReaderProvider({
   useEffect(() => { (async () => {
     try {
       removeRetiredMusic();
-      const database = await SQLite.openDatabaseAsync('kgram.db');
-      await database.execAsync('CREATE TABLE IF NOT EXISTS saves (id TEXT PRIMARY KEY NOT NULL, note TEXT NOT NULL DEFAULT ""); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);');
+      const database = await openAppDatabase();
       db.current = database;
-      // Preserve the previous edition's bookmarks and positions using their first verse.
-      // Keep the original records intact, and only migrate once so removed saves stay removed.
-      const migration = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'gita-trust-migrated'");
-      if (!migration) {
-        const oldSaves = await database.getAllAsync<{id: string; note: string}>("SELECT id, note FROM saves WHERE id LIKE 'gita-1972:%'");
-        for (const row of oldSaves) {
-          const id = migrateLegacyPassageId(row.id);
-          if (id) await database.runAsync('INSERT OR IGNORE INTO saves (id, note) VALUES (?, ?)', id, row.note);
-        }
-        const oldPositions = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key = 'position' OR key LIKE ?", `${CHAPTER_POSITION_PREFIX}%`);
-        for (const row of oldPositions) {
-          const id = migrateLegacyPassageId(row.value);
-          if (id) await database.runAsync('UPDATE settings SET value = ? WHERE key = ?', id, row.key);
-        }
-        // The old app used 'hi' to represent Sanskrit.
-        await database.runAsync("UPDATE settings SET value = 'sa' WHERE key = 'language' AND value = 'hi'");
-        await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('gita-trust-migrated', '1')");
-      }
-      await database.execAsync(MIGRATE_NOTES_SQL + CREATE_REPORT_QUEUE + CREATE_READING_SYNC);
       const rows = await database.getAllAsync<{id: string; note: string}>('SELECT id, note FROM saves');
       const noteRows = await database.getAllAsync<{id:string;note:string}>('SELECT id, note FROM verse_notes');
       setSaved(Object.fromEntries(rows.map(row => [row.id, row.note])));
       setNotes(Object.fromEntries(noteRows.map(row => [row.id,row.note])));
-      // Migrate existing Gita progress without overwriting newer book-scoped values.
-      const scopedMigration = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'book-progress-migrated'");
-      if (!scopedMigration) {
-        const oldPosition = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'position'");
-        const oldChapters = await database.getAllAsync<{key: string; value: string}>('SELECT key, value FROM settings WHERE key LIKE ?', `${CHAPTER_POSITION_PREFIX}%`);
-        for (const row of legacyGitaPositionCopies(GITA_BOOK_ID, gitaPassages, oldPosition?.value, oldChapters)) {
-          await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', row.key, row.value);
-        }
-        await database.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('book-progress-migrated', '1')");
-      }
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
       const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
       const {allPositions, allLast} = await createProgressStore(database).load();
@@ -504,13 +441,13 @@ export default function ReaderProvider({
       } else {
         const seed = newImageSeed();
         setImageSeed(seed);
-        await database.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'gita-backgrounds', JSON.stringify({seed, selected:gitaImages.map(image => image.id), uploaded:[]}));
+        await saveAppSetting('gita-backgrounds', JSON.stringify({seed, selected:gitaImages.map(image => image.id), uploaded:[]}));
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
   })(); }, [t, createProgressStore]);
 
-  const setting = useCallback(async (key: string, value: string) => { await db.current?.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', key, value); }, []);
+  const setting = saveAppSetting;
   const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
   const savePreference = useCallback((key: string, value: string) => {
     preferenceWrites.current = preferenceWrites.current.then(() => setting(key, value))
@@ -575,7 +512,7 @@ export default function ReaderProvider({
     if (walkthroughSeen || walkthroughSaving || !db.current) return;
     setWalkthroughSaving(true);
     try {
-      await db.current.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',READER_WALKTHROUGH_KEY,'true');
+      await saveAppSetting(READER_WALKTHROUGH_KEY,'true');
       setWalkthroughSeen(true); setWalkthroughVisible(false); setWalkthroughSheetOpen(false);
     } catch {Alert.alert(appLanguage==='hi'?'सहेजा नहीं जा सका':'Could not save',appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.');}
     finally {setWalkthroughSaving(false);}
@@ -584,7 +521,7 @@ export default function ReaderProvider({
     if (walkthroughSaving || !db.current) return;
     setWalkthroughSaving(true);
     try {
-      await db.current.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',kind==='reader' ? READER_WALKTHROUGH_KEY : PRASHNAVALI_WALKTHROUGH_KEY,'false');
+      await saveAppSetting(kind==='reader' ? READER_WALKTHROUGH_KEY : PRASHNAVALI_WALKTHROUGH_KEY,'false');
       if (kind==='reader') setWalkthroughSeen(false);
       Alert.alert(appLanguage==='hi'?'परिचय रीसेट हो गया':'Walkthrough reset',kind==='reader' ? (appLanguage==='hi'?'अगली बार पुस्तक खोलने पर परिचय दिखाई देगा।':'The walkthrough will appear the next time you open a book.') : (appLanguage==='hi'?'अगली बार प्रश्नावली खोलने पर परिचय दिखाई देगा।':'The walkthrough will appear the next time you open Prashnavali.'));
     } catch {Alert.alert(appLanguage==='hi'?'रीसेट नहीं हो सका':'Could not reset',appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.');}
@@ -620,7 +557,7 @@ export default function ReaderProvider({
     // Persist the new order and cleared choices together, after earlier preference writes.
     preferenceWrites.current=preferenceWrites.current.then(async () => {
       if (!db.current) throw new Error('Settings unavailable');
-      await db.current.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?),(?,?)','chapter-background-seeds',JSON.stringify(nextSeeds),'chapter-background-overrides',JSON.stringify(nextOverrides));
+      await writeAppDatabase(db => db.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?),(?,?)','chapter-background-seeds',JSON.stringify(nextSeeds),'chapter-background-overrides',JSON.stringify(nextOverrides)));
     }).catch(() => Alert.alert(t("Setting could not be saved"),t("Please try selecting it again.")));
     setBookImageSeeds(nextSeeds); setChapterOverrides(nextOverrides);
     showShuffleMessage(activeImages.length<2 ? (appLanguage==='hi'?'केवल एक चित्र चुना गया है।':'Only one image is selected.') : background!=='images' ? (appLanguage==='hi'?'चित्र बदल गए। देखने के लिए पृष्ठभूमि चित्र चालू करें।':'Images shuffled. Turn on image backgrounds to see them.') : (appLanguage==='hi'?`${t(book.title)} के सभी चित्र बदल दिए गए।`:`${t(book.title)} chapter images shuffled.`));
@@ -680,10 +617,10 @@ export default function ReaderProvider({
     pendingLikes.current.add(p.id);
     try {
       if (Object.hasOwn(saved, p.id)) {
-        await db.current.runAsync('DELETE FROM saves WHERE id = ?', p.id);
+        await writeAppDatabase(database => database.runAsync('DELETE FROM saves WHERE id = ?', p.id));
         setSaved(current => {const next={...current}; delete next[p.id]; return next;});
       } else {
-        await db.current.runAsync('INSERT OR IGNORE INTO saves (id, note) VALUES (?, ?)', p.id, '');
+        await writeAppDatabase(database => database.runAsync('INSERT OR IGNORE INTO saves (id, note) VALUES (?, ?)', p.id, ''));
         setSaved(current => ({...current,[p.id]:''}));
       }
     } catch {Alert.alert(t("Could not save"),t("Please try again."));}
@@ -729,10 +666,10 @@ export default function ReaderProvider({
     try {
       const id=editing;
       if (note.trim()) {
-        await db.current.runAsync('INSERT OR REPLACE INTO verse_notes (id,note) VALUES (?,?)',id,note);
+        await writeAppDatabase(database => database.runAsync('INSERT OR REPLACE INTO verse_notes (id,note) VALUES (?,?)',id,note));
         setNotes(current => ({...current,[id]:note}));
       } else {
-        await db.current.runAsync('DELETE FROM verse_notes WHERE id = ?',id);
+        await writeAppDatabase(database => database.runAsync('DELETE FROM verse_notes WHERE id = ?',id));
         setNotes(current => {const next={...current}; delete next[id]; return next;});
       }
       return true;
@@ -977,7 +914,7 @@ export default function ReaderProvider({
       const choice = voiceSelections[language];
       const voice = engine.info.voices.find(candidate => candidate.id === choice.voiceId && candidate.languages.includes(language));
       if (!voice) throw new Error(t('No voice is available for this language.'));
-      const database = await getTextDb(activeBookId);
+      const database = await openText(activeBookId);
       const row = await database.readAt(position);
       if (signal.aborted) throw new Error('Speech cancelled.');
       if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
@@ -986,7 +923,7 @@ export default function ReaderProvider({
     });
     speechWork.current = task.catch(() => {});
     return task;
-  }, [getSpeechEngine, voiceSelections, language, getTextDb, activeBookId, t]);
+  }, [getSpeechEngine, voiceSelections, language, openText, activeBookId, t]);
   const narrationStarted = useCallback(() => setNarrating(true), [setNarrating]);
   const applyNarrationPosition = useCallback((position: number) => {
     // Save the position even when the screen is locked.
@@ -1147,12 +1084,10 @@ export default function ReaderProvider({
     bookTransfer.current = controller;
     setBookDownload({id:book.id, progress:0});
     try {
-      const previous = textDbs.current[book.id];
-      delete textDbs.current[book.id];
-      if (previous) await (await previous).close();
+      await closeText(book.id);
       await bookRepository.install(compatibleBook, edition, progress => setBookDownload({id:book.id, progress}), controller.signal);
       setInstalledEditions(bookRepository.installedEditions());
-      setTextWindow(current => current.bookId === book.id ? {bookId:'',rows:{}} : current);
+      clearText(book.id);
       if (startReading) openBook(compatibleBook, true, true);
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -1178,11 +1113,10 @@ export default function ReaderProvider({
       {text:t("Remove download"),style:'destructive',onPress:() => { void (async () => {
         if (bookTransfer.current) return;
         try {
-          const promise=textDbs.current[book.id]; delete textDbs.current[book.id];
-          if (promise) await (await promise).close();
+          await closeText(book.id);
           bookRepository.remove(book.id);
           setInstalledEditions(bookRepository.installedEditions());
-          setTextWindow({bookId:'',rows:{}});
+          clearText(book.id);
         } catch {Alert.alert(t("Could not remove download"), t("Please try again."));}
       })();}},
     ]);
