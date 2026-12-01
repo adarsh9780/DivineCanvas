@@ -33,7 +33,8 @@ import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
-import { collectReadingPositions, CREATE_READING_SYNC, readingSyncAvailable, readingSyncPreferenceKey, READING_SYNC_INTERVAL, RECORD_SYNC_POSITION } from './readingSync';
+import { useReadingPositionSync } from './useReadingPositionSync';
+import { CREATE_READING_SYNC, readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
 import { AccountSettings } from './AccountSettings';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
@@ -143,7 +144,6 @@ export default function ReaderProvider({
   const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name' | 'userId'> | null>(null);
   const [syncBannerDismissed, setSyncBannerDismissed] = useState(true);
   const [profileLoaded, setProfileLoaded] = useState(false);
-  const [syncUser, setSyncUser] = useState<string | null>(null);
   const profileUpdated = useRef(false);
   const updateProfile = useCallback((session: Pick<AccountSession, 'email' | 'name' | 'userId'> | null) => {
     profileUpdated.current = true;
@@ -385,6 +385,11 @@ export default function ReaderProvider({
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
   const positionRevision = useRef(new Map<string, number>());
   const positionWrites = useRef<Promise<void>>(Promise.resolve());
+  const waitForPositionWrites = useCallback(() => positionWrites.current, []);
+  const queuePositionWrite = useCallback((work: () => Promise<void>) => {
+    positionWrites.current = positionWrites.current.then(work).catch(() => {});
+    return positionWrites.current;
+  }, []);
   const [editing, setEditing] = useState<string | null>(null);
   const activeSelection = useRef<{passageId:string; language:'en'|'hi'|'sa'; start:number; end:number; anchorStart:number; anchorEnd:number} | null>(null);
   const previousWordTap = useRef<Tap | null>(null);
@@ -740,67 +745,10 @@ export default function ReaderProvider({
     } catch {Alert.alert(t("Could not save"),t("Please try again.")); return false;}
   }
   const profileUserId = profile?.userId;
-  const readingSyncEnabled = !!profileUserId && syncUser === profileUserId;
-
-  useEffect(() => {
-    const database = db.current;
-    if (!ready || !profileUserId || !database || !readingSyncAvailable) return;
-    let active = true;
-    void database.getFirstAsync<{value: string}>('SELECT value FROM settings WHERE key = ?', readingSyncPreferenceKey(profileUserId))
-      .then(row => { if (active) setSyncUser(row?.value === 'true' ? profileUserId : null); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [ready, profileUserId]);
-
-  async function setReadingSync(value: boolean) {
-    if (!profileUserId || !db.current) return;
-    await setting(readingSyncPreferenceKey(profileUserId), String(value));
-    setSyncUser(value ? profileUserId : null);
-  }
-
-  useEffect(() => {
-    const database = db.current;
-    if (!ready || !appActive || !readingSyncEnabled || !profileUserId || !database) return;
-    const lifecycle = new AbortController();
-    let busy = false;
-    async function sync() {
-      if (busy || lifecycle.signal.aborted || !database || !profileUserId) return;
-      busy = true;
-      try {
-        const session = await loadAccountSession();
-        if (session?.userId !== profileUserId || lifecycle.signal.aborted) return;
-        await positionWrites.current;
-        if (lifecycle.signal.aborted) return;
-        const positions = await collectReadingPositions(database, session, profileUserId, lifecycle.signal);
-        positionWrites.current = positionWrites.current.then(async () => {
-          for (const remote of positions) {
-            if (lifecycle.signal.aborted) return;
-            const book = books.find(item => item.id === remote.bookId);
-            const passage = book?.passages.find(item => item.id === remote.passageId);
-            if (!book || !passage) continue;
-            const revision = positionRevision.current.get(book.id);
-            const saved = await database.getFirstAsync<{updatedAt:number}>(
-              'SELECT updatedAt FROM reading_sync WHERE userId = ? AND bookId = ?', profileUserId, book.id,
-            );
-            if (lifecycle.signal.aborted || positionRevision.current.get(book.id) !== revision || (saved && saved.updatedAt >= remote.updatedAt)) continue;
-            // The open reader stays on its current verse. Future opens use the synced position.
-            await createProgressStore(database).save(book.id, passage.chapter, passage.id);
-            await database.runAsync(RECORD_SYNC_POSITION, profileUserId, book.id, passage.id, remote.updatedAt, 0);
-            if (lifecycle.signal.aborted) return;
-            if (positionRevision.current.get(book.id) !== revision) continue;
-            setLastByBook(current => ({...current, [book.id]: passage.id}));
-            setPositionsByBook(current => ({...current, [book.id]: {...current[book.id], [passage.chapter]: passage.id}}));
-          }
-        }).catch(() => {});
-        await positionWrites.current;
-      } catch {
-        // Local reading remains available. Pending changes are retried on the next tick or foreground.
-      } finally { busy = false; }
-    }
-    void sync();
-    const timer = setInterval(() => void sync(), READING_SYNC_INTERVAL);
-    return () => { lifecycle.abort(); clearInterval(timer); };
-  }, [ready, appActive, readingSyncEnabled, profileUserId, books, createProgressStore]);
+  const {readingSyncEnabled, setReadingSync} = useReadingPositionSync({
+    db, ready, appActive, profileUserId, books, setting, createProgressStore,
+    waitForPositionWrites, queuePositionWrite, positionRevision, setLastByBook, setPositionsByBook,
+  });
 
   const rememberPosition = useCallback((i: number) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
