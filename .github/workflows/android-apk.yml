@@ -100,6 +100,22 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify android/app/build/outputs/apk/release/app-release.apk
 
+      - name: Verify packaged ONNX Runtime 1.32.0
+        run: |
+          python3 - <<'PYTHON'
+          from zipfile import ZipFile
+
+          expected_note = bytes.fromhex(
+              "040000001400000003000000474e5500"
+              "840d16a14fcade0d60608c9e9053457c532298c7"
+          )
+          with ZipFile("android/app/build/outputs/apk/release/app-release.apk") as apk:
+              runtime = apk.read("lib/arm64-v8a/libonnxruntime.so")
+          if expected_note not in runtime:
+              raise SystemExit("Packaged ARM64 ONNX Runtime has an unexpected ELF build ID.")
+          print("Verified ARM64 ONNX Runtime 1.32.0 against the known-good APK.")
+          PYTHON
+
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
