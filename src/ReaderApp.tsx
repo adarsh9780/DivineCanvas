@@ -5,6 +5,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as SQLite from 'expo-sqlite';
 import { useAudioPlaylist } from 'expo-audio';
 import { useMusicPlayback } from './useMusicPlayback';
+import { useNarrationTransport } from './useNarrationTransport';
 import { useNarrationEvents } from './useNarrationEvents';
 import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
 import * as Haptics from 'expo-haptics';
@@ -47,7 +48,7 @@ import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
 import { createModelSession, type ModelSession } from './speech/modelSession';
-import { configureReadingAudio, PassageAudioQueue } from './readingAudioSession';
+import { PassageAudioQueue } from './readingAudioSession';
 import { voiceLabInstalled } from './speech/voiceLab';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
@@ -900,13 +901,19 @@ export default function ReaderProvider({
       setSelectedWord(null);
     } catch { Alert.alert(t("Could not copy text"), t("Please try again.")); }
   }
-  const clearNarrationControls = useCallback(() => {
-    narrationPlayer.clearLockScreenControls();
-    narrationPlayer.resetRemoteTransport?.();
-    setNarrationOwnsControls(false);
-    setRemoteReadingPaused(false);
-    void configureReadingAudio(false).catch(error => console.warn('Unable to restore foreground audio:', error));
-  }, [narrationPlayer, setNarrationOwnsControls, setRemoteReadingPaused]);
+  const narrationMetadata = useCallback((position: number) => {
+    const passage = passages[position];
+    if (!passage) return {title:t(activeBook.title), artist:'DivineCanvas'};
+    const reference = activeBookId === GITA_BOOK_ID
+      ? `${passage.chapter}.${passage.label.replace(/^TEXTS?\s+/i, '')}`
+      : `${passage.chapterTitle} · ${passage.label}`;
+    return { title: `${t(activeBook.title)} · ${reference}`, artist: 'DivineCanvas' };
+  }, [passages, activeBookId, activeBook.title, t]);
+
+  const {clearNarrationControls, prepareNarrationPlayback} = useNarrationTransport({
+    narrationPlayer, narrationQueue, readAloudRef, currentIndex, narrationMetadata,
+    setNarrationOwnsControls, setRemoteReadingPaused,
+  });
 
   const stopNarration = useCallback(() => {
     const session = narrationQueue.current;
@@ -1057,29 +1064,6 @@ export default function ReaderProvider({
     return () => clearTimeout(timer);
   }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, savePreference]);
 
-  const narrationMetadata = useCallback((position: number) => {
-    const passage = passages[position];
-    const reference = activeBookId === GITA_BOOK_ID
-      ? `${passage.chapter}.${passage.label.replace(/^TEXTS?\s+/i, '')}`
-      : `${passage.chapterTitle} · ${passage.label}`;
-    return { title: `${t(activeBook.title)} · ${reference}`, artist: 'DivineCanvas' };
-  }, [passages, activeBookId, activeBook.title, t]);
-
-  const prepareNarrationPlayback = useCallback(async (queue: PassageAudioQueue, background: boolean) => {
-    if (narrationQueue.current?.queue !== queue || !readAloudRef.current) return false;
-    await configureReadingAudio(background);
-    if (narrationQueue.current?.queue !== queue || !readAloudRef.current) return false;
-    const state = AppState.currentState;
-    if (!background && state != null && state !== 'active') return false;
-    if (background) {
-      narrationPlayer.setActiveForLockScreen(true, narrationMetadata(currentIndex.current), {
-        showPreviousTrack: true,
-        showNextTrack: true,
-      });
-      setNarrationOwnsControls(true);
-    }
-    return true;
-  }, [narrationPlayer, narrationMetadata, setNarrationOwnsControls]);
 
   useEffect(() => {
     if (!narrationAllowed || !readAloud || !textReady || !voiceInstalled || !runtimeAvailable) return;
