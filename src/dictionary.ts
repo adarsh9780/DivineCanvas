@@ -41,7 +41,7 @@ export async function downloadDictionary(onProgress?: (fraction: number) => void
     if (!valid) throw lastError;
     const destination = dictionaryFile();
     if (destination.exists) destination.delete();
-    temp.move(destination);
+    await temp.move(destination);
   } catch (error) {
     if (temp.exists) temp.delete();
     throw error;
