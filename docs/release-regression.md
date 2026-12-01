@@ -1,6 +1,6 @@
 # Release regression checks
 
-Run `npm run typecheck`, `npm run lint`, and `npm test` on a clean checkout. Use `npm run test:private-content` where the local book fixtures are available. The Regression checks workflow also runs the Go account deletion and translation report tests.
+Run `npm run typecheck`, `npm run lint`, and `npm test` on a clean checkout. Use `npm run test:private-content -- /path/to/chapter-html` where the local book and reference HTML fixtures are available. The Regression checks workflow also runs the Go account deletion and translation report tests.
 
 ## Android dependency baseline
 
@@ -32,6 +32,8 @@ Use the same Release build type, content, and device for before-and-after compar
 
 The checked-in WordNet archive matches the publisher’s [2025 JSON download](https://en-word.net/downloads), with SHA-256 `7d749f6e2c39e6970e4997839dcf6e42fd281f3c2fae0171d2192bae8cfa4b51`. The converter embeds attribution and the publisher’s notices for [Open English WordNet](https://github.com/globalwordnet/english-wordnet/blob/2025-edition/LICENSE.md) and [Princeton WordNet](https://wordnet.princeton.edu/license-and-commercial-use). It documents the conversion into SQLite inside the database.
 
-Generate the asset with `python3 scripts/prepare-dictionary.py wordnet resources/dictionary/english-wordnet-2025-json.zip /tmp/divinecanvas-wordnet-2025.db`. Run `node scripts/check-dictionary-index.cjs /tmp/divinecanvas-wordnet-2025.db` to compare representative results against the ZIP. Verify the asset's hash and size against the app descriptor before publishing, then configure `EXPO_PUBLIC_WORDNET_SQLITE_URL` for the test build. This flag does not enable other language pairs.
+Generate the asset with `python3 scripts/prepare-dictionary.py wordnet resources/dictionary/english-wordnet-2025-json.zip /tmp/divinecanvas-wordnet-2025.db`. Run `node scripts/check-dictionary-index.cjs /tmp/divinecanvas-wordnet-2025.db` to compare representative results against the ZIP. Verify the asset's hash and size against the app descriptor before publishing. Regular native builds download the indexed database from the [WordNet 2025 release](https://github.com/adarsh9780/DivineCanvas/releases/tag/dictionary-wordnet-2025-v1). Existing ZIPs remain usable until the verified index replaces them. `EXPO_PUBLIC_WORDNET_SQLITE_URL` can override the download host for testing the same bytes.
+
+For a local-only iOS test, copy the generated database to `resources/dictionary/local-preview/wordnet-2025.db`, create `resources/dictionary/local-preview/index.ts` exporting `wordnetPreviewAssetId = require('./wordnet-2025.db')`, and build with `DIVINECANVAS_DICTIONARY_PREVIEW=1`. Installing the index from that build exercises the same checksum and schema verification as the remote asset.
 
 On Android, test a fresh download and an upgrade from the current ZIP. Cancel or interrupt a download before it verifies and confirm that the old dictionary still opens. After installation, enable airplane mode and repeat lookups. Confirm progress, removal, and reclaimed storage, and compare lookup latency with the Phase 2 baseline.
