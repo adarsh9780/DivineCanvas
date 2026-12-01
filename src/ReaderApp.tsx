@@ -99,7 +99,6 @@ type Saved = Record<string, string>;
 type Screen = 'read' | 'chapters' | 'saved' | 'books';
 
 const EMPTY_CHAPTER_POSITIONS: Record<number, string> = {};
-type NavigationItem = {key: string; title: string; detail: string; idx: number; progress?: {percent: number; label: string}};
 
 function ReaderBottomArea({children, paddingBottom}: React.PropsWithChildren<{paddingBottom:number}>) {
   if (Platform.OS === 'android') return <View style={{flex:0,paddingBottom}}>{children}</View>;
@@ -1453,7 +1452,7 @@ export default function ReaderProvider({
         renderSettingsPage={renderSettingsPage} width={width} appLanguage={appLanguage} colors={colors}
         profileTitle={profileTitle} profileCard={profileCard} musicControl={musicControl} settingsIcon={settingsIcon} t={t}/>
     : renderSettingsPage(page);
-  const chaptersContent = <View style={{flex:1,backgroundColor:colors.paper}}><FlatList<NavigationItem> data={chapterItems} keyExtractor={item => item.key} contentContainerStyle={{paddingHorizontal:28,paddingBottom:24}} contentInsetAdjustmentBehavior="automatic" renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => selectChapter(item.idx)} style={({pressed}) => [styles.row, pressed && {opacity:0.65}]}><View style={{flex:1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}><View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View><View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View></View>}</View></Pressable>}/></View>;
+
   const bookInfoContent = <ScrollView contentContainerStyle={{padding:24,gap:16,backgroundColor:colors.white,flexGrow:1}}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("Close book information")} onPress={() => router.back()} style={{alignSelf:'flex-end',padding:12}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} size={20} tintColor={colors.ink}/></Pressable>
         {bookInfo && <><Text accessibilityRole="header" style={styles.bookTitle}>{appLanguage === 'hi' ? `${t(bookInfo.title)} के बारे में` : `About ${bookInfo.title}`}</Text>
@@ -1616,6 +1615,13 @@ export default function ReaderProvider({
     bookDownload, openBook, openBookInfo, showBookUpdate, installBook,
     cancelDownload: () => bookTransfer.current?.abort(),
   };
+  const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
+    .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)
+    .map(idx => {
+      const passage = passages.at(idx)!;
+      return {key:passage.id, title:(savedText[passage.id]?.[language] ?? passage[language]) || passage.label,
+        detail:notes[passage.id] || passage.label, idx};
+    });
   const renderBookScreen = (view:Screen, content?:React.ReactNode) => <SafeAreaView style={styles.root} edges={view === 'read' ? ['left','right'] : undefined}
     onTouchStartCapture={startPinch}
     onTouchMoveCapture={movePinch}
@@ -1677,12 +1683,7 @@ export default function ReaderProvider({
         const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
-      })()}</>  : view === 'books' ? content : <View style={styles.section}><FlatList<NavigationItem> data={view === 'chapters' ? chapterItems : [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
-      .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)
-      .map(idx => {const p = passages.at(idx)!; return {key:p.id, title:(savedText[p.id]?.[language] ?? p[language]) || p.label, detail:notes[p.id] || p.label, progress:undefined, idx};})} keyExtractor={item => item.key} ListEmptyComponent={<Text style={styles.empty}>{t("Nothing saved yet. Tap the heart while reading to save a passage.")}</Text>} renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => jump(item.idx)} style={styles.row}><View style={{flex: 1}}><Text style={styles.rowLabel}>{item.detail}</Text><Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>{item.progress && <View style={styles.chapterProgress}>
-          <View style={styles.progressLabels}><Text style={styles.progressText}>{item.progress.label}</Text><Text style={styles.progressText}>{item.progress.percent}%</Text></View>
-          <View accessibilityRole="progressbar" accessibilityLabel={`${appLanguage==='hi'?'पढ़ने की स्थिति':'Reading position'}: ${item.progress.label}`} accessibilityValue={{min:0,max:100,now:item.progress.percent}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${item.progress.percent}%`}]}/></View>
-        </View>}</View>{view !== 'chapters' && <Text style={styles.arrow}>↗</Text>}</Pressable>}/></View>}
+      })()}</>  : content}
     </View>
     </>
     <BottomSheet isPresented={view === 'read' && view === screen && pathname === '/reader' && walkthroughVisible && walkthroughSheetOpen} onDismiss={() => {if (pathname === '/reader' && view === screen) void finishWalkthrough();}} snapPoints={Platform.OS==='ios' ? [{height:Math.min(height*0.7, walkthroughStep===0 ? 390 : 310)},'full'] : ['half','full']} containerColor={colors.white} contentPadding={0}>
@@ -1726,7 +1727,7 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chaptersContent,renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
+  return <ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,readerHeaderLeft,readerHeaderRight,musicControl,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,bookInfoContent,dictionaryContent,clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
   </ReaderSectionsContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({
