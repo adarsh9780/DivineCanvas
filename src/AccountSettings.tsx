@@ -88,7 +88,7 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
     }
   }
 
-  const profileChanged = !!session && ((!!name.trim() && name.trim() !== session.name) || contact.trim() !== (session.contact ?? ''));
+  const profileChanged = !!session && (name.trim() !== (session.name ?? '') || contact.trim().replace(/[ ()-]/g, '') !== (session.contact ?? ''));
 
   async function saveProfile() {
     if (!session || working.current || !profileChanged) return;

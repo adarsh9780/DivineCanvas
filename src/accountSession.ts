@@ -93,7 +93,7 @@ export async function saveAccountProfile(session: AccountSession, name: string, 
   const phone = contact.trim().replace(/[ ()-]/g, '');
   if (displayName.length > 128 || (phone && !/^\+?\d{7,15}$/.test(phone))) throw new Error('Invalid profile');
   let account = await getAccount(session);
-  if (displayName && displayName !== account.name) {
+  if (displayName !== (account.name ?? '')) {
     const response = await appwriteAccountRequest('/account/name', 'PATCH', { name: displayName }, session.cookies);
     account = await response.json();
   }
