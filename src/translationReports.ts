@@ -40,9 +40,23 @@ export async function queueTranslationReport(database: SQLiteDatabase, report: T
   return row.id;
 }
 
+const MAX_BACKOFF_MS = 15 * 60_000;
 let flushing = false;
+let failureCount = 0;
+let retryAt = 0;
+
+function deferRetry(retryAfter?: string | null) {
+  const now = Date.now();
+  const exponential = Math.min(MAX_BACKOFF_MS, 30_000 * 2 ** failureCount);
+  failureCount = Math.min(failureCount + 1, 5);
+  const requested = retryAfter && /^\d+$/.test(retryAfter)
+    ? Number(retryAfter) * 1000
+    : retryAfter ? Date.parse(retryAfter) - now : 0;
+  const serverDelay = Number.isFinite(requested) ? Math.max(0, requested) : 0;
+  retryAt = Math.max(retryAt, now + Math.max(exponential, serverDelay));
+}
 export async function flushTranslationReports(database: SQLiteDatabase, reportId?: string): Promise<'sent' | 'queued' | 'rejected'> {
-  if (!translationReportsURL || !project || flushing) return 'queued';
+  if (!translationReportsURL || !project || flushing || Date.now() < retryAt) return 'queued';
   flushing = true;
   try {
     const batch = reportId
@@ -64,15 +78,19 @@ export async function flushTranslationReports(database: SQLiteDatabase, reportId
         });
         const error = !response.ok ? await response.json().catch(() => null) : null;
         if (response.ok || error?.type === 'row_already_exists' || error?.type === 'document_already_exists') {
+          failureCount = 0;
+          retryAt = 0;
           await database.runAsync('DELETE FROM translation_report_queue WHERE id = ?', id);
           if (reportId) return 'sent';
         } else if ([400, 413, 422].includes(response.status) || response.status === 409) {
           await database.runAsync('UPDATE translation_report_queue SET rejected = 1 WHERE id = ?', id);
           if (reportId) return 'rejected';
         } else {
+          deferRetry(response.headers.get('Retry-After'));
           break;
         }
       } catch {
+        deferRetry();
         break;
       } finally {
         clearTimeout(timeout);
