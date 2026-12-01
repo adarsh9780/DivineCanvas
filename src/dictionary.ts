@@ -18,6 +18,13 @@ const sqliteAsset: DictionaryAsset = {
 export const DICTIONARY_DOWNLOAD_BYTES = sqliteAsset.bytes;
 function dictionaryFile() { return new File(Paths.document, 'english-wordnet-2025.zip'); }
 let downloading = false;
+let dictionaryWork: Promise<unknown> = Promise.resolve();
+
+function withDictionaryFiles<T>(operation: () => Promise<T> | T): Promise<T> {
+  const result = dictionaryWork.then(operation);
+  dictionaryWork = result.catch(() => {});
+  return result;
+}
 function indexedDictionaryAvailable() {
   return Platform.OS !== 'web' && dictionaryIndexFile(sqliteAsset).size === sqliteAsset.bytes;
 }
@@ -31,32 +38,37 @@ export function installedDictionaryBytes() {
   if (Platform.OS === 'web') return 0;
   return (dictionaryFile().size ?? 0) + (dictionaryIndexFile(sqliteAsset).size ?? 0);
 }
-export function removeDictionary() {
+export async function removeDictionary() {
   if (downloading) throw new Error('Wait for the dictionary download to finish.');
-  const index = dictionaryIndexFile(sqliteAsset);
-  if (index.exists) index.delete();
-  const file = dictionaryFile();
-  if (file.exists) file.delete();
+  await withDictionaryFiles(() => {
+    const index = dictionaryIndexFile(sqliteAsset);
+    if (index.exists) index.delete();
+    const file = dictionaryFile();
+    if (file.exists) file.delete();
+  });
 }
 export async function downloadDictionary(onProgress?: (fraction: number) => void) {
   if (Platform.OS === 'web') throw new Error('Dictionary downloads are available in the mobile app.');
   if (downloading) throw new Error('A dictionary download is already in progress.');
   downloading = true;
   try {
-    await installDictionaryIndex(sqliteAsset, onProgress);
-    const legacy = dictionaryFile();
-    try { if (legacy.exists) legacy.delete(); } catch { /* The new edition is already installed. */ }
+    await withDictionaryFiles(async () => {
+      await installDictionaryIndex(sqliteAsset, onProgress);
+      const legacy = dictionaryFile();
+      try { if (legacy.exists) legacy.delete(); } catch { /* The new edition is already installed. */ }
+    });
     onProgress?.(1);
   } finally {
     downloading = false;
   }
 }
-export async function lookupWord(word: string) {
-  if (indexedDictionaryAvailable()) return lookupInstalledDictionary(sqliteAsset, word);
-  const file = dictionaryFile();
-  if (!file.exists) throw new Error('Dictionary has not been downloaded.');
-  const bytes = await file.bytes();
-  return findMeanings(bytes, word);
+export function lookupWord(word: string) {
+  return withDictionaryFiles(async () => {
+    if (indexedDictionaryAvailable()) return lookupInstalledDictionary(sqliteAsset, word);
+    const file = dictionaryFile();
+    if (!file.exists) throw new Error('Dictionary has not been downloaded.');
+    return findMeanings(await file.bytes(), word);
+  });
 }
 
 const englishDictionary: OfflineDictionary = {

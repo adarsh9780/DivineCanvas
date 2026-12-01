@@ -50,6 +50,6 @@ export function useDictionaryLookup(dictionaryRepository: DictionaryRepository, 
   return {dictionaryWord, dictionaryLanguage, dictionaryStatus, dictionaryError, meanings,
     dictionaryInstalled, dictionaryDownload, clearDictionary, showWord,
     installEnglishDictionary: () => englishDictionary ? install(englishDictionary) : Promise.resolve(),
-    removeEnglishDictionary: () => { englishDictionary?.remove(); setDictionaryInstalled(false); },
+    removeEnglishDictionary: async () => { await englishDictionary?.remove(); setDictionaryInstalled(false); },
   };
 }

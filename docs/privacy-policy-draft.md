@@ -14,7 +14,7 @@ Your device's operating system or backup provider may include app data in device
 
 ## Downloading content and external services
 
-The app checks GitHub for book updates. Books are downloaded from a DivineCanvas GitHub release. The optional English dictionary is downloaded from en-word.net. Optional voice files are downloaded from Hugging Face and GitHub. When you download these files, your device contacts the relevant service directly. Those services and their network providers may receive information needed to handle the request, such as your IP address, requested file, time of request and technical request details, and may retain logs under their own policies. Downloads can use mobile data. Once downloaded, these assets can be used offline.
+The app checks GitHub for book updates. Books are downloaded from a DivineCanvas GitHub release. The optional English dictionary is downloaded from GitHub and is based on Open English WordNet. Optional voice files are downloaded from Hugging Face and GitHub. When you download these files, your device contacts the relevant service directly. Those services and their network providers may receive information needed to handle the request, such as your IP address, requested file, time of request and technical request details, and may retain logs under their own policies. Downloads can use mobile data. Once downloaded, these assets can be used offline.
 
 You can choose to open external source and license links. The websites you open handle information according to their own policies.
 
@@ -51,7 +51,7 @@ For privacy questions or account deletion requests, contact DivineCanvas at adar
 - Add the operator's name or business name and confirm the provisional privacy contact; review wording against actual practices and applicable law.
 - Publish the finished policy at a stable, publicly accessible URL; add a link in the app and enter the URL in App Store Connect and Google Play Console. Do not publish this draft with the placeholder.
 - Complete App Store privacy questions and Google Play Data safety based on the release binary, network behavior, SDKs and actual provider practices. Do not assume “no data collected” solely because the app has no accounts. Apple's definition depends on what is transmitted and retained and the role of third-party partners.
-- Review GitHub, Hugging Face and en-word.net request logging and any applicable terms, SDK privacy manifests, backup behavior and error reporting. Retain evidence; update the policy and store answers if needed.
+- Review GitHub and Hugging Face request logging and any applicable terms, SDK privacy manifests, backup behavior and error reporting. Retain evidence; update the policy and store answers if needed.
 - In the app, explain download source and size at the point of optional download, image access at the picker, and that sharing opens the system share sheet. Check each actual flow before claiming these disclosures are present.
 - Explain locally stored data, deletion and backups in settings. Confirm exact effects of uninstall, restoring backups and removal of downloaded content on both platforms.
 - Reassess disclosures and consent before introducing accounts, advertising, purchases, remote AI, analytics or crash reporting.

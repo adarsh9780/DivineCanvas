@@ -7,7 +7,7 @@ export interface OfflineDictionary {
   canUpgrade(): boolean;
   installedBytes(): number;
   install(progress?: (fraction: number) => void): Promise<void>;
-  remove(): void;
+  remove(): Promise<void>;
   lookup(term: string): Promise<DictionaryMeaning[]>;
 }
 
