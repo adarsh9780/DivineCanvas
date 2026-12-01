@@ -45,7 +45,8 @@ import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadByte
 import type { SpeechEngine } from './speech/engine';
 import { configureReadingAudio, setReadingMusicVolume, shouldPlayReadingMusic, PassageAudioQueue } from './readingAudioSession';
 import { voiceLabInstalled } from './speech/voiceLab';
-import { DICTIONARY_DOWNLOAD_BYTES, dictionaryAvailable, dictionaryUpgradeAvailable, downloadDictionary, installedDictionaryBytes, lookupWord, removeDictionary } from './dictionary';
+import { offlineDictionaryRepository } from './dictionary';
+import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, clearSpeechCache, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
 import { isDoubleTap, selectedLookupWord, segmentPassage, selectionRange, type Tap, type TextSegment } from './lookupGesture';
 import type { DictionaryMeaning } from './dictionaryEngine';
@@ -114,7 +115,10 @@ function AutoScrollCountdown({seconds, active, finished, colors}: {seconds: numb
 }
 
 
-export default function ReaderProvider({children, bookRepository = offlineBookRepository}:{children:React.ReactNode; bookRepository?:BookRepository}) {
+export default function ReaderProvider({
+  children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository,
+}: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository}) {
+  const englishDictionary = dictionaryRepository.forPair('en', 'en');
   const {appLanguage, setAppLanguage, t} = useAppLanguage();
   const router = useRouter();
   const pathname = usePathname();
@@ -306,7 +310,7 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
   const speechDownloadAbort = useRef<AbortController | null>(null);
   const [voiceDownload, setVoiceDownload] = useState<number | null>(null);
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
-  const [dictionaryInstalled, setDictionaryInstalled] = useState(() => dictionaryAvailable());
+  const [dictionaryInstalled, setDictionaryInstalled] = useState(() => !!englishDictionary?.available());
   const [dictionaryDownload, setDictionaryDownload] = useState<number | null>(null);
   const [narrating, setNarrating] = useState(false);
   const [narrationError,setNarrationError] = useState(false);
@@ -970,18 +974,19 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
     if (dictionaryWord === null) router.push('/dictionary-sheet');
     const request = ++dictionaryRequest.current;
     setDictionaryWord(word); setDictionaryLanguage(lang);
-    if (lang !== 'en' || Platform.OS === 'web') { setDictionaryStatus('unsupported'); return; }
-    if (!download && !dictionaryAvailable()) { setDictionaryStatus('prompt'); return; }
+    const dictionary = dictionaryRepository.forPair(lang, 'en');
+    if (!dictionary || Platform.OS === 'web') { setDictionaryStatus('unsupported'); return; }
+    if (!download && !dictionary.available()) { setDictionaryStatus('prompt'); return; }
     setDictionaryStatus('loading');
     try {
       if (download) {
         setDictionaryDownload(0);
-        try { await downloadDictionary(setDictionaryDownload); setDictionaryInstalled(true); }
+        try { await dictionary.install(setDictionaryDownload); setDictionaryInstalled(true); }
         finally { setDictionaryDownload(null); }
       }
       // Let the loading indicator render before processing the downloaded archive.
       await new Promise<void>(resolve => setTimeout(resolve, 50));
-      const result = await lookupWord(word);
+      const result = await dictionary.lookup(word);
       if (request === dictionaryRequest.current) { setMeanings(result); setDictionaryStatus('results'); }
     } catch {
       if (request === dictionaryRequest.current) {
@@ -1115,7 +1120,7 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
     const modelTotal = runtimeAvailable ? (['paradee','kokoro','ninada'] as const).reduce((sum,model)=>sum+modelStorageBytes(model),0) : 0;
     const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? installedBooks[book.id]?.bytes ?? 0 : 0),0);
     const musicTotal = MUSIC_TRACKS.reduce((sum,track)=>sum+(track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id] ? track.bytes : 0),0);
-    const total = modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? installedDictionaryBytes() : 0);
+    const total = modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : 0);
     const size = `${(total/1e6).toLocaleString(appLanguage,{maximumFractionDigits:1})} MB`;
     return <View style={grouped?{marginTop:16}:undefined}>
       {grouped && <Text accessibilityRole="header" style={styles.readingHeading}>{appLanguage==='hi'?'स्टोरेज':'Storage'}</Text>}
@@ -1132,19 +1137,19 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
     </Pressable>;
   }
   function confirmRemoveDictionary() {
-    Alert.alert(t("Remove download?"), `${t("English dictionary")} · ${freedStorage(installedDictionaryBytes())}\n\n${appLanguage==='hi'?'अंग्रेज़ी शब्दकोश फिर डाउनलोड करने तक ऑफ़लाइन उपलब्ध नहीं होगा।':'Offline English word lookup will be unavailable until you download the dictionary again.'}`, [
+    Alert.alert(t("Remove download?"), `${t("English dictionary")} · ${freedStorage((englishDictionary?.installedBytes() ?? 0))}\n\n${appLanguage==='hi'?'अंग्रेज़ी शब्दकोश फिर डाउनलोड करने तक ऑफ़लाइन उपलब्ध नहीं होगा।':'Offline English word lookup will be unavailable until you download the dictionary again.'}`, [
       {text:t("Cancel"),style:'cancel'},
       {text:t("Remove download"),style:'destructive',onPress:deleteDictionary},
     ]);
   }
   function deleteDictionary() {
-    try {removeDictionary(); setDictionaryInstalled(false);}
+    try {englishDictionary?.remove(); setDictionaryInstalled(false);}
     catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
   }
   async function installDictionaryFromSettings() {
     if (dictionaryDownload !== null || dictionaryInstalled) return;
     setDictionaryDownload(0);
-    try { await downloadDictionary(setDictionaryDownload); setDictionaryInstalled(true); }
+    try { if (!englishDictionary) return; await englishDictionary.install(setDictionaryDownload); setDictionaryInstalled(true); }
     catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
     finally { setDictionaryDownload(null); }
   }
@@ -1583,8 +1588,8 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
           </View>
         </ScrollView> : settingsPage === 'dictionary' ? <ScrollView {...settingsScrollProps('dictionary')} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? installedDictionaryBytes() : DICTIONARY_DOWNLOAD_BYTES)}</Text></View>
-            {dictionaryInstalled && !dictionaryUpgradeAvailable() ? downloadedResourcesRow(false) : dictionaryDownload === null && <Pressable accessibilityRole="button" accessibilityLabel={t("Download English dictionary")} onPress={()=>void installDictionaryFromSettings()}><Text style={styles.downloadCancel}>{dictionaryUpgradeAvailable() ? (appLanguage === 'hi' ? 'अपडेट' : 'Update') : t("Download")}</Text></Pressable>}
+            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
+            {dictionaryInstalled && !englishDictionary?.canUpgrade() ? downloadedResourcesRow(false) : dictionaryDownload === null && <Pressable accessibilityRole="button" accessibilityLabel={t("Download English dictionary")} onPress={()=>void installDictionaryFromSettings()}><Text style={styles.downloadCancel}>{englishDictionary?.canUpgrade() ? (appLanguage === 'hi' ? 'अपडेट' : 'Update') : t("Download")}</Text></Pressable>}
           </View>
           <Text style={styles.imageHelp}>{t("Double-tap an English word while reading to look it up. Hindi and Sanskrit dictionaries are not available yet.")}</Text>
         </ScrollView> : settingsPage === 'downloads'  ? <ScrollView {...settingsScrollProps('downloads')} contentContainerStyle={styles.settingsList}>
@@ -1601,7 +1606,7 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
               <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{track.title}</Text><Text style={styles.settingsMenuDescription}>{(track.bytes/1e6).toFixed(1)} MB</Text></View>
               {removeResourceButton(track.title,()=>Alert.alert(t("Remove download?"),`${track.title} · ${freedStorage(track.bytes)}\n\n${appLanguage==='hi'?'यह गीत ऑफ़लाइन संगीत सूची से हट जाएगा। आप इसे फिर डाउनलोड कर सकते हैं।':'This track will be removed from your offline music queue. You can download it again.'}`,[{text:t("Cancel"),style:'cancel'},{text:t("Remove download"),style:'destructive',onPress:()=>deleteMusic(track)}]))}
             </View>)}
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? installedDictionaryBytes() : DICTIONARY_DOWNLOAD_BYTES)}</Text></View>
+          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
             {dictionaryInstalled && dictionaryDownload === null && removeResourceButton(t("English dictionary"),confirmRemoveDictionary)}
           </View>
           <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पठन ऑडियो कैश':'Narration cache'}</Text><Text style={styles.settingsMenuDescription}>{`${(speechCacheBytes/1000000).toFixed(1)} MB`}</Text></View><Pressable accessibilityRole="button" onPress={() => Alert.alert(appLanguage==='hi'?'पठन ऑडियो कैश साफ़ करें?':'Clear narration cache?',appLanguage==='hi'?'ज़रूरत पड़ने पर पठन ऑडियो फिर तैयार होगा।':'Read-aloud audio will be generated again as needed.',[
@@ -1788,7 +1793,7 @@ export default function ReaderProvider({children, bookRepository = offlineBookRe
     </ScrollView>;
   const dictionaryContent = <ScrollView style={{flex:1,backgroundColor:colors.white}} contentContainerStyle={styles.dictionaryContent} contentInsetAdjustmentBehavior="never">
         <View style={{flexDirection:'row',alignItems:'center',gap:12}}><Text accessibilityRole="header" style={{flex:1,fontSize:24,fontWeight:'600',color:colors.ink}}>{dictionaryWord}</Text><Pressable accessibilityRole="button" accessibilityLabel={t("Close dictionary")} onPress={closeDictionary} style={{width:44,height:44,alignItems:'center',justifyContent:'center'}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} size={20} tintColor={colors.ink}/></Pressable></View>
-          {dictionaryStatus === 'prompt' && <><Text style={styles.dictionaryBody}>{t("Download the English dictionary once to look up words offline.")}</Text><Text style={styles.dictionaryMeta}>{freedStorage(DICTIONARY_DOWNLOAD_BYTES)}</Text><Pressable accessibilityRole="button" onPress={() => dictionaryWord && void showWord(dictionaryWord, dictionaryLanguage, true)} style={[styles.button,styles.buttonPrimary,styles.doneButton]}><Text style={styles.selectedText}>{t("Download dictionary")}</Text></Pressable></>}
+          {dictionaryStatus === 'prompt' && <><Text style={styles.dictionaryBody}>{t("Download the English dictionary once to look up words offline.")}</Text><Text style={styles.dictionaryMeta}>{freedStorage((englishDictionary?.downloadBytes ?? 0))}</Text><Pressable accessibilityRole="button" onPress={() => dictionaryWord && void showWord(dictionaryWord, dictionaryLanguage, true)} style={[styles.button,styles.buttonPrimary,styles.doneButton]}><Text style={styles.selectedText}>{t("Download dictionary")}</Text></Pressable></>}
           {dictionaryStatus === 'loading' && <View style={styles.dictionaryLoading}><ActivityIndicator color={colors.accent}/><Text style={styles.dictionaryBody}>{dictionaryDownload !== null ? `${t("Downloading dictionary ·")} ${Math.round(dictionaryDownload*100)}%` : t("Looking up word…")}</Text></View>}
           {dictionaryStatus === 'unsupported' && <Text style={styles.dictionaryBody}>{Platform.OS === 'web' ? t("Dictionary lookup is available in the mobile app.") : dictionaryLanguage === 'hi' ? t("Hindi dictionary lookup is not available yet.") : t("Sanskrit dictionary lookup is not available yet.")}</Text>}
           {dictionaryStatus === 'error' && <><Text style={styles.dictionaryBody}>{dictionaryError}</Text><Pressable accessibilityRole="button" onPress={() => dictionaryWord && void showWord(dictionaryWord, dictionaryLanguage, true)} style={[styles.button,styles.buttonPrimary,styles.doneButton]}><Text style={styles.selectedText}>{t("Try again")}</Text></Pressable></>}

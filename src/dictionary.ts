@@ -1,3 +1,4 @@
+import type { DictionaryRepository, OfflineDictionary } from './dictionaryRepository';
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { dictionaryIndexFile, installDictionaryIndex, lookupInstalledDictionary, type DictionaryAsset } from './dictionaryAsset';
@@ -88,3 +89,17 @@ export async function lookupWord(word: string) {
   const bytes = await file.bytes();
   return findMeanings(bytes, word);
 }
+
+const englishDictionary: OfflineDictionary = {
+  downloadBytes: DICTIONARY_DOWNLOAD_BYTES,
+  available: dictionaryAvailable,
+  canUpgrade: dictionaryUpgradeAvailable,
+  installedBytes: installedDictionaryBytes,
+  install: downloadDictionary,
+  remove: removeDictionary,
+  lookup: lookupWord,
+};
+
+export const offlineDictionaryRepository: DictionaryRepository = {
+  forPair: (source, target) => source === 'en' && target === 'en' ? englishDictionary : undefined,
+};
