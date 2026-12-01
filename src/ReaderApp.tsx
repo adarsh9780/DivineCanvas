@@ -56,11 +56,12 @@ import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, clearSpeechCache, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
-import { isDoubleTap, selectedLookupWord, segmentPassage, selectionRange, type Tap, type TextSegment } from './lookupGesture';
+import { isDoubleTap, selectedLookupWord, selectionRange, type Tap, type TextSegment } from './lookupGesture';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
 import type { BooksScreenProps } from './BooksScreen';
+import { ReaderPassageText } from './ReaderPassageText';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
@@ -1659,13 +1660,11 @@ export default function ReaderProvider({
         {loading && <View style={{position:'absolute',alignSelf:'center',top:'45%'}}>{bookTextError ? <Text style={{color:colors.muted}}>{t("Could not load this passage. Please reopen the book.")}</Text> : <ActivityIndicator color={colors.accent}/>}</View>}
 
         <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
-          renderText={(chunk, offset, size) => <Text accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}>
-            {segmentPassage(chunk).map(local => {
-              const segment = {...local,start:local.start+offset,end:local.end+offset};
-              const selected = selectedWord?.passageId === item.id && selectedWord.language === language && segment.start >= selectedWord.start && segment.end <= selectedWord.end;
-              return segment.word ? <Text key={segment.start} onPress={event => selectPassageWord(item, segment, event.nativeEvent.pageX, event.nativeEvent.pageY, Date.now())} style={selected ? {backgroundColor:colors.accent,color:colors.onAccent} : undefined}>{segment.text}</Text> : <Text key={segment.start} style={selected ? {backgroundColor:colors.accent,color:colors.onAccent} : undefined}>{segment.text}</Text>;
-            })}
-          </Text>}
+          renderText={(chunk, offset, size) => <ReaderPassageText accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}
+            chunk={chunk} offset={offset}
+            selection={selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined}
+            highlight={{background:colors.accent, foreground:colors.onAccent}}
+            onSelectWord={(segment, x, y) => selectPassageWord(item, segment, x, y, Date.now())}/>}
           renderTools={() => selectedWord?.passageId === item.id && selectedWord.language === language && sharingId !== item.id && <View style={styles.selectionTools}>
             <Pressable accessibilityRole="button" accessibilityLabel={t("Copy selected text")} onPress={() => void copySelection(item, Date.now())} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Copy")}</Text></Pressable>
             {selectedLookupWord(item[language], selectedWord.start, selectedWord.end) && <Pressable accessibilityRole="button" onPress={() => {protectSelectionUntil.current = Date.now() + 500; const word = selectedLookupWord(item[language], selectedWord.start, selectedWord.end); if (word) void showWord(word, language);}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Look up")}</Text></Pressable>}
