@@ -1,32 +1,21 @@
 diff --git a/node_modules/onnxruntime-react-native/android/build.gradle b/node_modules/onnxruntime-react-native/android/build.gradle
 --- a/node_modules/onnxruntime-react-native/android/build.gradle
 +++ b/node_modules/onnxruntime-react-native/android/build.gradle
-@@ -242,19 +242,19 @@
-   implementation "junit:junit:4.12"
-
-   if (useQnn) {
+@@ -245,3 +245,3 @@
 -    extractLibs "com.microsoft.onnxruntime:onnxruntime-android-qnn:latest.integration@aar"
 -  } else {
 -    extractLibs "com.microsoft.onnxruntime:onnxruntime-android:latest.integration@aar"
 +    extractLibs "com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0@aar"
 +  } else {
 +    extractLibs "com.microsoft.onnxruntime:onnxruntime-android:1.32.0@aar"
-   }
-
-   if (REACT_NATIVE_VERSION.split("\\.")[0].toInteger() == 0 && REACT_NATIVE_MINOR_VERSION < 71) {
+@@ -251,2 +251,2 @@
 -    extractLibs "com.facebook.fbjni:fbjni:+:headers"
 -    extractLibs "com.facebook.fbjni:fbjni:+"
 +    extractLibs "com.facebook.fbjni:fbjni:0.7.0:headers"
 +    extractLibs "com.facebook.fbjni:fbjni:0.7.0"
-   }
-
-   // By default it will just include onnxruntime full aar package
-   if (ortExtensionsEnabled) {
+@@ -257 +257 @@
 -    implementation "com.microsoft.onnxruntime:onnxruntime-extensions-android:latest.integration@aar"
 +    implementation "com.microsoft.onnxruntime:onnxruntime-extensions-android:0.13.0@aar"
-   }
- }
-
 diff --git a/node_modules/onnxruntime-react-native/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java b/node_modules/onnxruntime-react-native/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java
 index c362e6a..e856465 100644
 --- a/node_modules/onnxruntime-react-native/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java
