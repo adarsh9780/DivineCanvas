@@ -55,6 +55,7 @@ import type { DictionaryMeaning } from './dictionaryEngine';
 import { wordnetNotice } from './dictionaryNotice';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
+import { useBookCatalog } from './useBookCatalog';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository, BookTextReader } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
@@ -195,57 +196,9 @@ export default function ReaderProvider({
   const styles = useMemo(() => createStyles(colors), [colors]);
   const bookImages = useMemo(() => [...gitaImages, ...uploadedImages.map(image => ({id:image.id, source:{uri:new File(Paths.document, 'book-backgrounds', image.filename).uri}, thumbnail:{uri:new File(Paths.document, 'book-backgrounds', image.thumbFilename ?? image.filename).uri}}))], [uploadedImages]);
   const [screen, setScreen] = useState<Screen>('books');
-  const [installedEditions, setInstalledEditions] = useState(() => bookRepository.installedEditions());
-  const [remoteEditions, setRemoteEditions] = useState<BookEdition[]>([]);
-  const installedBooks = useMemo(() => Object.fromEntries(installedEditions.map(edition => [edition.id, edition])), [installedEditions]);
-  const availableBooks = useMemo(() => Object.fromEntries(remoteEditions.map(edition => [edition.id, edition])), [remoteEditions]);
-  const books = useMemo(() => {
-    const result = new Map(builtInBooks.map(book => [book.id, book]));
-    for (const edition of remoteEditions) {
-      if (result.has(edition.id)) continue;
-      const book = catalogBook(edition);
-      if (book) result.set(book.id, book);
-    }
-    for (const edition of installedEditions) {
-      const book = catalogBook(edition);
-      if (book) result.set(book.id, book);
-    }
-    return [...result.values()];
-  }, [installedEditions, remoteEditions]);
+  const {books, installedBooks, availableEdition, checkingBooks, bookCheckStatus, checkBookCatalog, setInstalledEditions} =
+    useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
   const startupBooks = useRef(books);
-  const [checkingBooks, setCheckingBooks] = useState(false);
-  const [bookCheckStatus, setBookCheckStatus] = useState<'current'|'failed'|'available'|null>(null);
-  const bookCheck = useRef({pending:false, checked:0});
-  const checkBookCatalog = useCallback(async (manual = false) => {
-    const check = bookCheck.current;
-    if (Platform.OS === 'web' || check.pending || (!manual && Date.now() - check.checked < 5 * 60_000)) return;
-    check.pending = true;
-    check.checked = Date.now();
-    setCheckingBooks(true);
-    setBookCheckStatus(null);
-    try {
-      const catalog = (await bookRepository.checkForEditions()).filter(edition => builtInBooks.some(book => book.id === edition.id) || !!edition.chapters);
-      setRemoteEditions(catalog);
-      const local = new Map(bookRepository.installedEditions().map(edition => [edition.id, edition]));
-      if (manual) setBookCheckStatus(catalog.some(edition => {
-        const installed = local.get(edition.id);
-        return installed ? edition.version > installed.version : !builtInBooks.some(book => book.id === edition.id);
-      }) ? 'available' : 'current');
-    } catch { if (manual) setBookCheckStatus('failed'); }
-    finally { check.pending = false; setCheckingBooks(false); }
-  }, [bookRepository]);
-  useEffect(() => {
-    if (pathname !== '/' || screen !== 'books' || Platform.OS === 'web') return;
-    const timer = setTimeout(() => void checkBookCatalog(), 0);
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') void checkBookCatalog(); });
-    return () => { clearTimeout(timer); listener.remove(); };
-  }, [pathname, screen, checkBookCatalog]);
-
-  function availableEdition(bookId:string): BookEdition | undefined {
-    const bundled = bookRepository.defaultEdition(bookId);
-    const remote = availableBooks[bookId];
-    return remote && (!bundled || remote.version > bundled.version) ? remote : bundled;
-  }
 
   const [immersive, setImmersive] = useState(false);
   const [defaultImmersive, setDefaultImmersive] = useState(false);
