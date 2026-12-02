@@ -7,7 +7,7 @@ export type BookTransfer = {id:string; progress:number};
 
 export function createBookTransfers(
   repository: BookRepository,
-  lifecycle: {close(id:string):Promise<void>; changed(id:string):void},
+  lifecycle: {duringChange<T>(id:string, work:()=>Promise<T>):Promise<T>; changed(id:string):void},
 ) {
   const status = createFeatureStore<BookTransfer | null>(null);
   let active: AbortController | null = null;
@@ -24,11 +24,12 @@ export function createBookTransfers(
       active = controller;
       status.update({id:book.id, progress:0});
       try {
-        await lifecycle.close(book.id);
-        if (controller.signal.aborted) return false;
-        await repository.install(book,edition,progress => status.update({id:book.id,progress}),controller.signal);
-        lifecycle.changed(book.id);
-        return !controller.signal.aborted;
+        return await lifecycle.duringChange(book.id, async () => {
+          if (controller.signal.aborted) return false;
+          await repository.install(book,edition,progress => status.update({id:book.id,progress}),controller.signal);
+          lifecycle.changed(book.id);
+          return !controller.signal.aborted;
+        });
       } catch (error) {
         if (controller.signal.aborted) return false;
         throw error;
@@ -41,9 +42,10 @@ export function createBookTransfers(
       if (active || removing) return;
       removing = true;
       try {
-        await lifecycle.close(id);
-        repository.remove(id);
-        lifecycle.changed(id);
+        await lifecycle.duringChange(id, async () => {
+          repository.remove(id);
+          lifecycle.changed(id);
+        });
       } finally {
         removing = false;
       }

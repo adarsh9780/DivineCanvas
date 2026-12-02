@@ -18,9 +18,10 @@ async function main() {
     async install(book, edition, progress) { events.push('install '+book.id); progress(1); },
     remove(id) { events.push('remove '+id); },
   }, {
-    async close(id) {
+    async duringChange(id,work) {
       events.push('close '+id);
       if (closePending) await closePending;
+      return work();
     },
     changed(id) { events.push('refresh '+id); },
   });

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Book } from './book';
 import type { BookEdition } from './bookCatalog';
-import type { BookRepository, BookTextReader, PassageText } from './bookRepository';
+import type { BookRepository, PassageText } from './bookRepository';
+
+import { createBookReaders } from './bookReaders';
 
 type Options = {
   repository: BookRepository;
@@ -17,28 +19,11 @@ type Options = {
 const EMPTY_WINDOW: {bookId:string; rows:Record<number, PassageText>} = {bookId:'',rows:{}};
 
 export function useBookText({repository, book, position, edition, ready, savedVisible, saved, notes}: Options) {
-  const readers = useRef(new Map<string, Promise<BookTextReader>>());
+  const {read:readText,duringChange} = useMemo(() => createBookReaders(repository), [repository]);
   const [textWindow, setTextWindow] = useState(EMPTY_WINDOW);
   const [savedText, setSavedText] = useState<Record<string, PassageText>>({});
   const [failedBook, setFailedBook] = useState<string | null>(null);
   const {id, passages} = book;
-
-  const openText = useCallback((bookId: string) => {
-    const existing = readers.current.get(bookId);
-    if (existing) return existing;
-    const pending = repository.open(bookId).catch(error => {
-      if (readers.current.get(bookId) === pending) readers.current.delete(bookId);
-      throw error;
-    });
-    readers.current.set(bookId, pending);
-    return pending;
-  }, [repository]);
-
-  const closeText = useCallback(async (bookId: string) => {
-    const pending = readers.current.get(bookId);
-    readers.current.delete(bookId);
-    if (pending) await (await pending).close();
-  }, []);
 
   const clearText = useCallback((bookId: string) => {
     setTextWindow(current => current.bookId === bookId ? EMPTY_WINDOW : current);
@@ -54,7 +39,7 @@ export function useBookText({repository, book, position, edition, ready, savedVi
   useEffect(() => {
     if (!ready || !edition) return;
     let canceled = false;
-    void openText(id).then(reader => reader.readWindow(Math.max(0,position-3), position+3))
+    void readText(id,reader => reader.readWindow(Math.max(0,position-3), position+3))
       .then(rows => {
         if (canceled) return;
         setFailedBook(null);
@@ -65,19 +50,19 @@ export function useBookText({repository, book, position, edition, ready, savedVi
         setFailedBook(id);
       });
     return () => {canceled = true;};
-  }, [ready, id, position, edition, openText]);
+  }, [ready, id, position, edition, readText]);
 
   useEffect(() => {
     if (!savedVisible || !edition) return;
     let canceled = false;
     const ids = [...new Set([...Object.keys(saved), ...Object.keys(notes)])].filter(passageId => passages.indexOfId(passageId) >= 0);
-    void openText(id).then(reader => reader.readSaved(ids)).then(found => {
+    void readText(id,reader => reader.readSaved(ids)).then(found => {
       if (!canceled) setSavedText(found);
     }).catch(error => {
       if (!canceled) console.warn('Could not load saved passage text', error);
     });
     return () => {canceled = true;};
-  }, [id, edition, savedVisible, passages, saved, notes, openText]);
+  }, [id, edition, savedVisible, passages, saved, notes, readText]);
 
-  return {openText, closeText, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError:failedBook===id};
+  return {readText, duringChange, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError:failedBook===id};
 }

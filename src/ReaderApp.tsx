@@ -319,13 +319,13 @@ export default function ReaderProvider({
   const pendingLikes = useRef(new Set<string>());
   const [index, setIndex] = useState(0);
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
-  const {openText, closeText, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
+  const {readText, duringChange, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
     useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
       savedVisible:screen==='saved', saved, notes});
   const bookTransfers = useMemo(() => createBookTransfers(bookRepository, {
-    close:closeText,
+    duringChange,
     changed(id) {setInstalledEditions(bookRepository.installedEditions()); clearText(id);},
-  }), [bookRepository,closeText,clearText,setInstalledEditions]);
+  }), [bookRepository,duringChange,clearText,setInstalledEditions]);
   const bookDownload = useSyncExternalStore(bookTransfers.subscribe,bookTransfers.getSnapshot,bookTransfers.getSnapshot);
   const textReady = !!currentText;
   useEffect(() => {
@@ -891,8 +891,7 @@ export default function ReaderProvider({
       const choice = voiceSelections[language];
       const voice = engine.info.voices.find(candidate => candidate.id === choice.voiceId && candidate.languages.includes(language));
       if (!voice) throw new Error(t('No voice is available for this language.'));
-      const database = await openText(activeBookId);
-      const row = await database.readAt(position);
+      const row = await readText(activeBookId,reader => reader.readAt(position));
       if (signal.aborted) throw new Error('Speech cancelled.');
       if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
       return cachedSpeech(engine, {text:row[language], language, voiceId:voice.id, rate:choice.rate,
@@ -900,7 +899,7 @@ export default function ReaderProvider({
     });
     speechWork.current = task.catch(() => {});
     return task;
-  }, [getSpeechEngine, voiceSelections, language, openText, activeBookId, t]);
+  }, [getSpeechEngine, voiceSelections, language, readText, activeBookId, t]);
   const narrationStarted = useCallback(() => setNarrating(true), [setNarrating]);
   const applyNarrationPosition = useCallback((position: number) => {
     // Save the position even when the screen is locked.
