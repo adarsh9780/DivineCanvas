@@ -1,6 +1,6 @@
 import { downloadProgressLabel, transferFraction } from './downloadProgress';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, VirtualizedList, Image, LayoutAnimation, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, VirtualizedList, Image, LayoutAnimation, NativeModules, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
@@ -24,29 +24,20 @@ import { chapterBackground, chapterImageKey, parseChapterImageOverrides, parseBo
 import Svg, { Path } from 'react-native-svg';
 import { FilterImage } from 'react-native-svg/filter-image';
 import type { Filters } from 'react-native-svg/filter-image';
-import Slider from '@react-native-community/slider';
 import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { createTabStore, TabStateContext } from './TabState';
-import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
+import { ReaderSectionsContext } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
 import { useReadingPositionSync } from './useReadingPositionSync';
 import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
-import { ProfileAccountPanel, ProfileLanguagePanel, ProfileWalkthroughPanel } from './ProfilePanels';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
-import { MusicReorderRow } from './MusicReorderRow';
 import { ChapterScrubber } from './ChapterScrubber';
-import { MusicControl, MusicControlContext } from './MusicControl';
-import { MusicPreview } from './MusicPreview';
-import { ProfileSplitView } from './ProfileSplitView';
-import { ProfileCredits, ProfilePrivacy } from './ProfileDisclosures';
-import { ProfileMenu } from './ProfileMenu';
-import { SectionHeader } from './SectionHeader';
-import { VoiceModels, VoiceModelStorage } from './VoiceModels';
+import { MusicControlContext } from './MusicControl';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
 import { createModelSession, type ModelSession } from './speech/modelSession';
 import { useNarrationOwner, useNarrationQueue } from './useNarrationQueue';
@@ -54,7 +45,7 @@ import { voiceLabInstalled } from './speech/voiceLab';
 import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
-import { cachedSpeech, clearSpeechCache, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
+import { cachedSpeech, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
 import { isDoubleTap, selectedLookupWord, selectionRange, type Tap, type TextSegment } from './lookupGesture';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
@@ -73,8 +64,9 @@ import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Pa
 import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
 import { chapterReadingProgress } from './readingProgress';
-
-import { backgrounds, backgroundLabels, palettes, fontSizes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
+import { palettes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
+import { ProfileStateContext, type ProfileState } from './profileState';
+import { useProfileNavigation } from './useProfileNavigation';
 
 function newImageId() { return `user-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
 function newImageSeed() { return Math.floor(Math.random() * 4294967295) || 1; }
@@ -121,7 +113,7 @@ export default function ReaderProvider({
   const isBooksActive = pathname==='/' || pathname==='/reader';
   const insets = useSafeAreaInsets();
   const { height, width, fontScale } = useWindowDimensions();
-  const isWideIPad = Platform.OS === 'ios' && Platform.isPad && width >= 700;
+
   const list = useRef<InstanceType<typeof VirtualizedList>>(null);
   const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
@@ -151,13 +143,8 @@ export default function ReaderProvider({
   const readerView = useRef<React.ComponentRef<typeof View>>(null);
   const sharing = useRef(false);
   const [sharingId, setSharingId] = useState<string | null>(null);
-  const [splitSettingsStack, setSplitSettingsStack] = useState<SettingsPage[]>(['language']);
-  function openSettingsPage(page:Exclude<SettingsPage,'menu'>) {
-    if (isWideIPad) {
-      setSplitSettingsStack(current => pathname.startsWith('/settings') ? [...current,page] : ['reading',page]);
-      if (!pathname.startsWith('/settings')) router.navigate('/settings');
-    } else router.push({pathname:'/settings/[page]',params:{page}});
-  }
+  const profileNavigation = useProfileNavigation();
+  const {openSettingsPage,closeSettingsPage} = profileNavigation;
   const [background, setBackground] = useState<Background>('images');
   const [tabStore] = useState(createTabStore);
   const setColorTheme = useCallback((colorTheme:ColorTheme) => {
@@ -217,8 +204,6 @@ export default function ReaderProvider({
   const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
   const savedFromReaderMenu = useRef(false);
   const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setScreen, setImmersive, setReaderMenuOpen]);
-  const settingsScrollPositions = useRef<Record<string,number>>({});
-  function settingsScrollProps(page:string) {return {contentOffset:{x:0,y:settingsScrollPositions.current[page] ?? 0},scrollEventThrottle:16,onScroll:(event:NativeSyntheticEvent<NativeScrollEvent>) => {settingsScrollPositions.current[page]=Math.max(0,event.nativeEvent.contentOffset.y);}};}
   const [activeBookId, setActiveBookId] = useState(GITA_BOOK_ID);
   const activeBook = books.find(book => book.id === activeBookId) ?? books[0];
   const {passages, chapters} = activeBook;
@@ -275,7 +260,7 @@ export default function ReaderProvider({
   const [downloadedMusic,setDownloadedMusic] = useState<Record<string,boolean>>(() => Object.fromEntries(MUSIC_TRACKS.map(track => [track.id,musicDownloaded(track)])));
   const [musicDownloads,setMusicDownloads] = useState<Record<string,number>>({});
   const [musicDragging,setMusicDragging] = useState(false);
-  const previewScope=`${pathname}:${isWideIPad ? splitSettingsStack.join('/') : ''}`;
+  const previewScope=`${pathname}:${profileNavigation.isWideIPad ? profileNavigation.stackKey : ''}`;
   const [previewState,setPreviewState] = useState<{id:string;scope:string} | null>(null);
   const previewMusic=previewState?.scope===previewScope ? previewState.id : null;
   const setPreviewMusic=useCallback((id:string | null) => setPreviewState(id ? {id,scope:previewScope} : null),[previewScope]);
@@ -514,7 +499,7 @@ export default function ReaderProvider({
   }
   function openChapterImages(origin:'reading'|null) {
     setPickerBookId(activeBook.id); setPickerChapter(passages.at(index)?.chapter ?? 1);
-    setChapterSearch(''); setShuffleMessage(''); setImagePickerReturn(origin); setReaderMenuOpen(false); if (origin===null && !isWideIPad) router.navigate({pathname:'/settings/[page]',params:{page:'chapter-images'}}); else openSettingsPage('chapter-images');
+    setChapterSearch(''); setShuffleMessage(''); setImagePickerReturn(origin); setReaderMenuOpen(false); if (origin===null && !profileNavigation.isWideIPad) router.navigate({pathname:'/settings/[page]',params:{page:'chapter-images'}}); else openSettingsPage('chapter-images');
   }
   function updateChapterImage(id:string|null) {
     const key=chapterImageKey(pickerBookId,pickerChapter);
@@ -544,7 +529,6 @@ export default function ReaderProvider({
     setBookImageSeeds(nextSeeds); setChapterOverrides(nextOverrides);
     showShuffleMessage(activeImages.length<2 ? (appLanguage==='hi'?'केवल एक चित्र चुना गया है।':'Only one image is selected.') : background!=='images' ? (appLanguage==='hi'?'चित्र बदल गए। देखने के लिए पृष्ठभूमि चित्र चालू करें।':'Images shuffled. Turn on image backgrounds to see them.') : (appLanguage==='hi'?`${t(book.title)} के सभी चित्र बदल दिए गए।`:`${t(book.title)} chapter images shuffled.`));
   }
-  const closeSettingsPage = useCallback(() => {if (isWideIPad && pathname.startsWith('/settings') && splitSettingsStack.length > 1) setSplitSettingsStack(current => current.slice(0,-1)); else if (router.canGoBack()) router.back();},[isWideIPad,pathname,router,splitSettingsStack.length]);
   function toggleImage(id: string) {
     const next = selectedImages.includes(id) ? selectedImages.filter(value => value !== id) : [...selectedImages, id];
     if (!next.length) { Alert.alert(t("Choose an image"), t("Keep at least one image selected.")); return; }
@@ -815,25 +799,11 @@ export default function ReaderProvider({
     const size=`${(bytes/1e6).toFixed(1)} MB`;
     return appLanguage==='hi'?`${size} जगह खाली होगी`:`Frees ${size}`;
   }
-  function downloadedResourcesRow(grouped=true) {
+  function downloadedResourceBytes() {
     const modelTotal = runtimeAvailable ? (['paradee','kokoro','ninada'] as const).reduce((sum,model)=>sum+modelStorageBytes(model),0) : 0;
     const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? installedBooks[book.id]?.bytes ?? 0 : 0),0);
     const musicTotal = MUSIC_TRACKS.reduce((sum,track)=>sum+(track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id] ? track.bytes : 0),0);
-    const total = modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : 0);
-    const size = `${(total/1e6).toLocaleString(appLanguage,{maximumFractionDigits:1})} MB`;
-    return <View style={grouped?{marginTop:16}:undefined}>
-      {grouped && <Text accessibilityRole="header" style={styles.readingHeading}>{appLanguage==='hi'?'स्टोरेज':'Storage'}</Text>}
-      <Pressable accessibilityRole="button" accessibilityLabel={`${t("Downloaded resources")}, ${size}`} onPress={()=>openSettingsPage('downloads')} style={({pressed})=>[{minHeight:52,flexDirection:'row',alignItems:'center',gap:8},pressed && {opacity:0.65}]}>
-        <Text style={[styles.settingsMenuTitle,grouped && {flex:1}]}>{t("Downloaded resources")}</Text>
-        {grouped && <Text style={styles.settingsMenuDescription}>{size}</Text>}
-        <Text accessible={false} style={styles.settingsChevron}>›</Text>
-      </Pressable>
-    </View>;
-  }
-  function removeResourceButton(title:string,onPress:()=>void) {
-    return <Pressable accessibilityRole="button" accessibilityLabel={`${t("Remove download")} · ${title}`} onPress={onPress} hitSlop={4} style={{width:44,minHeight:44,alignItems:'center',justifyContent:'center'}}>
-      <SymbolView name={{ios:'trash',android:'delete_outline',web:'delete_outline'}} size={19} tintColor={colors.muted}/>
-    </Pressable>;
+    return modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : 0);
   }
   function confirmRemoveDictionary() {
     Alert.alert(t("Remove download?"), `${t("English dictionary")} · ${freedStorage((englishDictionary?.installedBytes() ?? 0))}\n\n${appLanguage==='hi'?'अंग्रेज़ी शब्दकोश फिर डाउनलोड करने तक ऑफ़लाइन उपलब्ध नहीं होगा।':'Offline English word lookup will be unavailable until you download the dictionary again.'}`, [
@@ -1140,188 +1110,21 @@ export default function ReaderProvider({
     if (current.hideTabs !== hideTabs) tabStore.update({...current,hideTabs});
   }, [hideTabs,tabStore]);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
-  const settingsIcons = {
-    account:{ios:'person.crop.circle',android:'account_circle'},
-    language:{ios:'globe',android:'language'}, reading:{ios:'book',android:'menu_book'},
-    appearance:{ios:'paintpalette',android:'palette'}, playback:{ios:'play.circle',android:'play_circle'},
-    music:{ios:'music.note',android:'music_note'}, dictionary:{ios:'character.book.closed',android:'dictionary'},
-    downloads:{ios:'arrow.down.circle',android:'download'}, privacy:{ios:'hand.raised',android:'privacy_tip'},
-    walkthroughs:{ios:'questionmark.circle',android:'help_outline'}, credits:{ios:'info.circle',android:'info'},
-  } as const;
-  const settingsIcon = (page:keyof typeof settingsIcons) => <SymbolView name={{...settingsIcons[page],web:settingsIcons[page].android}} size={22} tintColor={colors.accent} accessible={false}/>;
-  const profileTitle = appLanguage==='hi'?'प्रोफ़ाइल':'Profile';
-  const profileCard = accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')}
-    style={({pressed}) => ({flexDirection:'row',alignItems:'center',gap:12,padding:16,borderRadius:18,backgroundColor:colors.white,borderWidth:StyleSheet.hairlineWidth,borderColor:colors.line,opacity:pressed?0.65:1})}>
-    <View style={{width:54,height:54,borderRadius:27,alignItems:'center',justifyContent:'center',backgroundColor:colors.paper}}>
-      <SymbolView name={{ios:'person.fill',android:'person',web:'person'}} size={30} tintColor={colors.accent} accessible={false}/>
-    </View>
-    <View style={{flex:1,gap:4}}>
-      <Text style={{fontSize:23,fontWeight:'700',color:colors.ink}}>{profile?.name || (profile ? (appLanguage==='hi'?'अपना नाम जोड़ें':'Add your name') : (appLanguage==='hi'?'साइन इन करें':'Sign in'))}</Text>
-      <Text style={styles.settingsMenuDescription}>{profile?.email || (appLanguage==='hi'?'ईमेल कोड से साइन इन करें':'Sign in with an email code')}</Text>
-    </View>
-    <Text accessible={false} style={styles.arrow}>›</Text>
-  </Pressable>;
-  const renderSettingsPage = (settingsPage:SettingsPage, inSplit = false) => <SafeAreaView style={styles.settingsScreen} edges={!inSplit && settingsPage !== 'menu' ? ['left','right','bottom'] : ['top','left','right','bottom']}>
-        {inSplit && (settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <View style={styles.settingsNavigationHeader}>
-          {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
-          <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
-        </View>}
-        {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={<MusicControl color={colors.ink}/>}/>}
-        {settingsPage === 'account' ? <ProfileAccountPanel colors={colors} scrollProps={settingsScrollProps('account')}
-          onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined}
-          onSaved={() => {
-            if (isWideIPad) setSplitSettingsStack(['menu']);
-            if (pathname !== '/settings') router.dismissTo('/settings');
-          }}/> : settingsPage === 'menu' ? <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
-          scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/> : settingsPage === 'walkthroughs' ? <ProfileWalkthroughPanel colors={colors} scrollProps={settingsScrollProps('walkthroughs')}
-          walkthroughSaving={walkthroughSaving} resetWalkthrough={resetWalkthrough}/> : settingsPage === 'language' ? <ProfileLanguagePanel colors={colors} scrollProps={settingsScrollProps('language')}/> : settingsPage === 'privacy' ? <ProfilePrivacy colors={colors} scrollProps={settingsScrollProps('privacy')}/> :
-          settingsPage === 'credits' ? <ProfileCredits colors={colors} scrollProps={settingsScrollProps('credits')}/> : settingsPage === 'dictionary' ? <ScrollView {...settingsScrollProps('dictionary')} contentContainerStyle={styles.settingsList}>
-          <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
-            {dictionaryInstalled && !englishDictionary?.canUpgrade() ? downloadedResourcesRow(false) : dictionaryDownload === null && <Pressable accessibilityRole="button" accessibilityLabel={t("Download English dictionary")} onPress={()=>void installDictionaryFromSettings()}><Text style={styles.downloadCancel}>{englishDictionary?.canUpgrade() ? (appLanguage === 'hi' ? 'अपडेट' : 'Update') : t("Download")}</Text></Pressable>}
-          </View>
-          <Text style={styles.imageHelp}>{t("Double-tap an English word while reading to look it up. Hindi and Sanskrit dictionaries are not available yet.")}</Text>
-        </ScrollView> : settingsPage === 'downloads'  ? <ScrollView {...settingsScrollProps('downloads')} contentContainerStyle={styles.settingsList}>
-          {runtimeAvailable && <VoiceModelStorage colors={colors} selections={voiceSelections} onRemove={removeModel} storageBusy={voiceDownload!==null}/>}
-          <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{appLanguage==='hi'?'किताबें':'Books'}</Text>
-          {books.filter(book=>installedBooks[book.id]).map(book=>
-            <View key={book.id} style={styles.settingsListRow}>
-              <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t(book.title)}</Text><Text style={styles.settingsMenuDescription}>{(installedBooks[book.id].bytes/1e6).toFixed(1)} MB</Text></View>
-              {removeResourceButton(t(book.title),()=>confirmRemoveBook(book))}
-            </View>)}
-          <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{appLanguage==='hi'?'संगीत':'Music'}</Text>
-          {MUSIC_TRACKS.filter(track=>track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id]).map(track=>
-            <View key={track.id} style={styles.settingsListRow}>
-              <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{track.title}</Text><Text style={styles.settingsMenuDescription}>{(track.bytes/1e6).toFixed(1)} MB</Text></View>
-              {removeResourceButton(track.title,()=>Alert.alert(t("Remove download?"),`${track.title} · ${freedStorage(track.bytes)}\n\n${appLanguage==='hi'?'यह गीत ऑफ़लाइन संगीत सूची से हट जाएगा। आप इसे फिर डाउनलोड कर सकते हैं।':'This track will be removed from your offline music queue. You can download it again.'}`,[{text:t("Cancel"),style:'cancel'},{text:t("Remove download"),style:'destructive',onPress:()=>deleteMusic(track)}]))}
-            </View>)}
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
-            {dictionaryInstalled && dictionaryDownload === null && removeResourceButton(t("English dictionary"),confirmRemoveDictionary)}
-          </View>
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पठन ऑडियो कैश':'Narration cache'}</Text><Text style={styles.settingsMenuDescription}>{`${(speechCacheBytes/1000000).toFixed(1)} MB`}</Text></View><Pressable accessibilityRole="button" onPress={() => Alert.alert(appLanguage==='hi'?'पठन ऑडियो कैश साफ़ करें?':'Clear narration cache?',appLanguage==='hi'?'ज़रूरत पड़ने पर पठन ऑडियो फिर तैयार होगा।':'Read-aloud audio will be generated again as needed.',[
-            {text:t("Cancel"),style:'cancel'},
-            {text:appLanguage==='hi'?'साफ़ करें':'Clear',style:'destructive',onPress:()=>{try {clearSpeechCache(); const remaining=speechCacheSize(); setSpeechCacheBytes(remaining); if (remaining>0) Alert.alert(appLanguage==='hi'?'कैश साफ़ हो रहा है':'Clearing narration cache',appLanguage==='hi'?'उपयोग में मौजूद ऑडियो सुरक्षित रूप से हटाया जाएगा।':'Audio still in use will be cleared after playback releases it.');} catch {Alert.alert(appLanguage==='hi'?'कैश साफ़ नहीं हुआ':'Could not clear cache');}}},])}><Text style={styles.downloadCancel}>{appLanguage==='hi'?'साफ़ करें':'Clear'}</Text></Pressable></View>
-          <Text style={styles.imageHelp}>{t("The dictionary can be downloaded when you double-tap an English word. Removing a resource does not remove your saved verses or notes.")}</Text>
-        </ScrollView> : settingsPage === 'playback' ? <ScrollView {...settingsScrollProps('playback')} contentContainerStyle={styles.settingsList}>
-          {backgroundPlaybackAvailable && <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}>
-              <Text style={styles.settingsMenuTitle}>{t("Background read-aloud")}</Text>
-              <Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'जब पढ़कर सुनाना चालू हो, तब लॉक स्क्रीन पर आवाज़ और संगीत जारी रखें।':'When read-aloud is playing, continue the voice and music on the lock screen.'}</Text>
-            </View>
-            <Switch accessibilityLabel={t("Background read-aloud")} value={backgroundReadingAudio} onValueChange={value => {
-              setBackgroundReadingAudio(value);
-              savePreference('background-reading-audio', String(value));
-            }} trackColor={{true: colors.accent}} />
-          </View>}
-          <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Auto-scroll")}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'समय पूरा होने पर अगला अंश दिखाएँ। पढ़कर सुनाने पर आवाज़ पूरी होने के बाद आगे बढ़ेगा।':'Move to the next passage after a set time. Read-aloud advances when the voice finishes.'}</Text></View>
-            <Switch accessibilityLabel={t("Auto-scroll")} value={autoScrollEnabled} onValueChange={value => {if (value) stopReadAloud(); setAutoScrollEnabled(value); savePreference('auto-scroll-enabled', String(value));}} trackColor={{true: colors.accent}} />
-          </View>
-          <View style={{paddingVertical:18,opacity:autoScrollEnabled?1:0.45}}>
-            <View style={styles.blurHeading}><Text style={styles.settingsMenuTitle}>{t("Time per passage")}</Text><Text style={styles.settingsMenuDescription}>{autoScrollSeconds} {t("seconds")}</Text></View>
-            <Slider disabled={!autoScrollEnabled} accessibilityLabel={t("Time per passage")} accessibilityValue={{min:3,max:30,now:autoScrollSeconds,text:`${autoScrollSeconds} ${t("seconds")}`}} minimumValue={3} maximumValue={30} step={1} value={autoScrollSeconds} onValueChange={value => {if(value!==autoScrollSeconds){void Haptics.selectionAsync().catch(()=>{});setAutoScrollSeconds(value);savePreference('auto-scroll-seconds', String(value));}}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
-            <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={styles.settingsMenuDescription}>3 s</Text><Text style={styles.settingsMenuDescription}>30 s</Text></View>
-          </View>
-          <View style={{height:1,backgroundColor:colors.line}} />
-          {runtimeAvailable && downloadedResourcesRow()}
-          {runtimeAvailable && <VoiceModels colors={colors} selections={voiceSelections} onChange={updateVoiceSelections} onDownload={downloadModel} onPreview={previewVoice} downloading={downloadingModel} progress={voiceDownload} onCancel={cancelVoiceDownload} revision={modelRevision} />}
-          {!runtimeAvailable && <Text style={styles.imageHelp}>{t("Reading aloud requires a development build.")}</Text>}
-        </ScrollView> : settingsPage === 'music' ? <ScrollView {...settingsScrollProps('music')} scrollEnabled={!musicDragging} contentContainerStyle={styles.settingsList}>
-          <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ऐप खोलने पर लागू होने वाली पसंद।':'Sets the default when you open the app.'}</Text></View>
-            <Switch accessibilityLabel={appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'} value={musicDefaultEnabled} onValueChange={value => {setMusicDefaultEnabled(value); setMusicOverride(null); void setting('music-enabled', String(value));}} trackColor={{true: colors.accent}} />
-          </View>
-          <View style={styles.settingsListRow}>
-            <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पूरे ऐप में संगीत':'Music throughout the app'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पढ़ने की स्क्रीन के बाहर भी संगीत चलता रहता है।':'Keep music playing when you leave the reader.'}</Text></View>
-            <Switch accessibilityLabel={appLanguage==='hi'?'पूरे ऐप में संगीत':'Music throughout the app'} value={musicEverywhere} onValueChange={value => {setMusicEverywhere(value); setMusicOverride(null); void setting('music-everywhere', String(value));}} trackColor={{true: colors.accent}} />
-          </View>
-          <View style={{paddingVertical: 18}}>
-            <View style={styles.blurHeading}><Text style={styles.settingsMenuTitle}>{t("Music volume")}</Text><Text style={styles.settingsMenuDescription}>{Math.round(musicVolume * 100)}%</Text></View>
-            <Slider accessibilityLabel={t("Music volume")} accessibilityValue={{min:0,max:100,now:Math.round(musicVolume*100)}} minimumValue={0} maximumValue={1} step={0.01} value={musicVolume} onValueChange={setMusicVolume} onSlidingComplete={value => {setMusicVolume(value); void setting('music-volume', String(value));}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
-
-          </View>
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत शफ़ल करें':'Shuffle music'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'चुने हुए गीतों का क्रम बदलें।':'Shuffle the order of selected tracks.'}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={appLanguage==='hi'?'चुने हुए गीत शफ़ल करें':'Shuffle selected tracks'} onPress={shuffleMusic} style={{minHeight:44,paddingHorizontal:12,justifyContent:'center'}}><Text style={{color:colors.accent,fontWeight:'600'}}>{appLanguage==='hi'?'शफ़ल':'Shuffle'}</Text></Pressable></View>
-          {downloadedResourcesRow()}
-          <View style={{paddingTop:24,gap:4}}><Text accessibilityRole="header" style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत संग्रह':'Music library'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'गीत चुनें, सुनें या क्रम बदलने के लिए हैंडल खींचें।':'Select tracks to play, preview them, or drag the handle to reorder.'}</Text></View>
-          {[...musicQueue,...musicOrder.filter(id => !downloadedMusic[id])].map(id => {
-            const track=MUSIC_TRACKS.find(item => item.id===id); if (!track) return null;
-            const installed=!!downloadedMusic[id], progress=musicDownloads[id];
-            const chosen=!musicExcluded.includes(id);
-            const trackContent=<Pressable accessibilityRole={installed?'checkbox':'text'} accessibilityState={installed?{checked:chosen}:undefined} disabled={!installed} onPress={() => selectMusic(track)} style={{flex:1,flexDirection:'row',alignItems:'center',gap:10,paddingVertical:4}}>
-              {installed && <SymbolView name={{ios:chosen?'checkmark.circle.fill':'circle',android:chosen?'check_circle':'radio_button_unchecked',web:chosen?'check_circle':'radio_button_unchecked'}} tintColor={chosen?colors.accent:colors.muted} size={20} accessible={false}/>}
-              <View style={{flex:1,gap:4}}><Text style={{fontSize:16,lineHeight:22,color:colors.ink}}>{track.title}</Text><Text style={{fontSize:13,lineHeight:19,color:colors.muted}}>{track.artist} · {(track.bytes/1000000).toFixed(1)} MB{track.id===DEFAULT_MUSIC_ID ? (appLanguage==='hi'?' · शामिल':' · Included') : ''}</Text></View>
-            </Pressable>;
-            return <MusicReorderRow key={id} id={id} colors={colors} draggable={installed && musicQueue.length>1} label={`${appLanguage==='hi'?'क्रम बदलें':'Reorder'} ${track.title}`} hint={appLanguage==='hi'?'क्रम बदलने के लिए खींचें। पहुँच क्रियाओं से ऊपर या नीचे ले जाएँ।':'Drag to change playback order. Use accessibility actions to move up or down.'} moveUpLabel={appLanguage==='hi'?'ऊपर ले जाएँ':'Move up'} moveDownLabel={appLanguage==='hi'?'नीचे ले जाएँ':'Move down'} onMeasure={(key,y,rowHeight) => {musicRowLayouts.current[key]={y,height:rowHeight};}} onDrop={dropMusic} onMove={reorderMusic} onDragChange={setMusicDragging}>
-              {trackContent}
-              {installed && <Pressable accessibilityRole="button" accessibilityLabel={`${previewMusic===id ? (appLanguage==='hi'?'पूर्वावलोकन रोकें':'Stop preview') : (appLanguage==='hi'?'पूर्वावलोकन चलाएँ':'Play preview')} ${track.title}`} onPress={() => setPreviewMusic(previewMusic===id ? null : id)} style={{width:44,height:48,alignItems:'center',justifyContent:'center'}}><SymbolView name={{ios:previewMusic===id?'pause.circle':'play.circle',android:previewMusic===id?'pause_circle':'play_circle',web:previewMusic===id?'pause_circle':'play_circle'}} size={24} tintColor={colors.accent} accessible={false}/></Pressable>}
-              {previewMusic===id && <MusicPreview track={track} onFinish={() => setPreviewMusic(null)} onClose={() => setPreviewState(current => current?.id===id && current.scope===previewScope ? null : current)}/>}
-              {!installed && (progress!==undefined ? <Text accessibilityRole="progressbar" accessibilityLabel={`${track.title} ${appLanguage==='hi'?'डाउनलोड हो रहा है':'downloading'}`} accessibilityValue={{min:0,max:100,now:Math.round(progress*100)}} style={{color:colors.muted}}>{downloadProgressLabel(progress,appLanguage==='hi')}</Text> : <Pressable accessibilityRole="button" accessibilityLabel={`${appLanguage==='hi'?'डाउनलोड करें':'Download'} ${track.title}, ${(track.bytes/1000000).toFixed(1)} MB`} onPress={() => void installMusic(track)} style={{minHeight:44,justifyContent:'center',paddingHorizontal:8}}><Text style={{color:colors.accent,fontWeight:'600'}}>{appLanguage==='hi'?'डाउनलोड':'Download'}</Text></Pressable>)}
-            </MusicReorderRow>;
-          })}
-          <Text style={[styles.imageHelp,{paddingVertical:16}]}>{appLanguage==='hi'?'गीत Creative Commons Attribution 4.0 के अंतर्गत हैं। विवरण क्रेडिट में देखें।':'Tracks are licensed under Creative Commons Attribution 4.0. See Credits for sources.'}</Text>
-        </ScrollView> : settingsPage === 'chapter-select' ? <View style={{flex:1,paddingHorizontal:24}}>
-          <TextInput accessibilityLabel={appLanguage==='hi'?'अध्याय खोजें':'Search chapters'} value={chapterSearch} onChangeText={setChapterSearch} placeholder={appLanguage==='hi'?'अध्याय संख्या या नाम खोजें':'Search chapter number or title'} placeholderTextColor={colors.muted} style={{color:colors.ink,borderBottomWidth:1,borderColor:colors.line,paddingVertical:14,fontSize:16}} />
-          <FlatList keyboardShouldPersistTaps="handled" data={pickerBook.chapters.filter(chapter => `${chapter.number} ${chapter.title} ${chapter.detail ?? ''}`.toLowerCase().includes(chapterSearch.trim().toLowerCase()))} keyExtractor={chapter => String(chapter.number)} renderItem={({item}) => <Pressable accessibilityRole="button" accessibilityState={{selected:pickerChapter===item.number}} onPress={() => {setPickerChapter(item.number); closeSettingsPage();}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय':'Chapter'} {item.number}</Text><Text style={styles.settingsMenuDescription}>{localChapter(item.title)}</Text></View>{pickerChapter===item.number && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>} />
-        </View> : settingsPage === 'chapter-images' ? <ScrollView {...settingsScrollProps('chapter-images')} contentContainerStyle={styles.settingsContent}>
-          <View><Text style={styles.preferenceLabel}>{appLanguage==='hi'?'पुस्तक':'Book'}</Text><Text style={[styles.settingsMenuTitle,{marginTop:8}]}>{t(pickerBook.title)}</Text><Text style={styles.imageHelp}>{appLanguage==='hi'?'हर पुस्तक और अध्याय का चुनाव अलग से सहेजा जाता है।':'Choices are saved separately for each book and chapter.'}</Text>
-            {imagePickerReturn==='reading' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8,paddingVertical:12}}>{books.map(book => <Pressable key={book.id} accessibilityRole="radio" accessibilityState={{checked:pickerBookId===book.id}} onPress={() => {setPickerBookId(book.id);setPickerChapter(book.chapters[0]?.number ?? 1);setShuffleMessage('');}} style={[styles.language,pickerBookId===book.id && styles.selectedOption]}><Text style={[styles.languageText,pickerBookId===book.id && styles.selectedText]}>{t(book.title)}</Text></Pressable>)}</ScrollView>}
-          </View>
-          <Pressable accessibilityRole="button" onPress={() => {setChapterSearch('');openSettingsPage('chapter-select');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय':'Chapter'} {pickerChapter}</Text><Text style={styles.settingsMenuDescription}>{localChapter(pickerBook.chapters.find(chapter => chapter.number===pickerChapter)?.title ?? '')}</Text></View></Pressable>
-          {pickerBackground && <View style={styles.imagePreview}><Image source={pickerBackground.source} style={styles.backgroundImage} resizeMode="cover" /></View>}
-          <View><Text style={styles.preferenceLabel}>{appLanguage==='hi'?'इस अध्याय के लिए चित्र':'Image for this chapter'}</Text><Text style={styles.imageHelp}>{appLanguage==='hi'?'एक चित्र चुनें या अपने आप चुना गया चित्र उपयोग करें।':'Choose an image or use the automatic assignment.'}</Text></View>
-          <Pressable accessibilityRole="radio" accessibilityState={{checked:!chapterOverrides[chapterImageKey(pickerBookId,pickerChapter)]}} onPress={() => updateChapterImage(null)} style={styles.choiceRow}><Text style={styles.paletteName}>{appLanguage==='hi'?'अपने आप चुनें':'Automatic'}</Text>{!chapterOverrides[chapterImageKey(pickerBookId,pickerChapter)] && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
-          <View style={styles.imageGrid}>{bookImages.map((image,i) => {const chosen=chapterOverrides[chapterImageKey(pickerBookId,pickerChapter)]===image.id; return <Pressable key={image.id} accessibilityRole="radio" accessibilityLabel={`${appLanguage==='hi'?'चित्र':'Image'} ${i+1}`} accessibilityState={{checked:chosen}} onPress={() => updateChapterImage(image.id)} style={[styles.imageOption,chosen && styles.imageOptionSelected]}><Image source={image.thumbnail} style={styles.imageThumbnail} resizeMethod="resize"/>{chosen && <View style={styles.imageCheck}><Text style={styles.imageCheckText}>✓</Text></View>}</Pressable>;})}</View>
-          <View><Pressable accessibilityRole="button" onPress={() => shuffleChapterImages(pickerBook,pickerChapter)} style={({pressed}) => [styles.button,{alignSelf:'flex-start',borderWidth:1,borderColor:colors.line,backgroundColor:pressed ? colors.line : 'transparent'}]}><Text style={{color:colors.accent,fontWeight:'600'}}>{appLanguage==='hi'?'इस पुस्तक के चित्र बदलें':'Shuffle this book’s images'}</Text></Pressable><Text style={styles.imageHelp}>{appLanguage==='hi'?'इस पुस्तक के सभी अध्यायों के चित्र फिर से चुने जाएँगे, जिनमें आपके चुने चित्र भी शामिल हैं।':'Reshuffles all chapters in this book, including your chosen images.'}</Text>{!!shuffleMessage && <Text accessibilityLiveRegion="polite" style={{color:colors.accent,fontSize:14,fontWeight:'600',marginTop:10}}>{shuffleMessage}</Text>}</View>
-        </ScrollView> : settingsPage === 'reading' ? <ScrollView {...settingsScrollProps('reading')} contentContainerStyle={styles.settingsContent}>
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पुस्तक खोलते समय नियंत्रण छिपाएँ। पढ़ते समय पिंच करके उन्हें फिर दिखा सकते हैं।':'Hide controls when you open a book. Pinch inward while reading to show them.'}</Text></View><Switch accessibilityLabel={appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'} value={defaultImmersive} onValueChange={value => {setDefaultImmersive(value); savePreference('default-fullscreen',String(value));}} trackColor={{true:colors.accent}}/></View>
-          <View style={[styles.preferenceGroup,styles.readingGroup]}><View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Text size")}</Text><Text style={styles.imageHelp}>{t("Choose a comfortable size for reading.")}</Text></View><View style={styles.sizeOptions}>
-            {fontSizes.map((size,i) => <Pressable key={size} accessibilityRole="button" accessibilityLabel={`${[t("Small"),t("Default"),t("Large")][i]} ${appLanguage==='hi'?'अक्षर':'text'}`} accessibilityState={{selected:fontSize===size}} onPress={() => {setFontSize(size); savePreference('font-size',String(size));}} style={[styles.sizeOption,fontSize===size && styles.selectedOption]}><Text style={[styles.sizeSample,{fontSize:18+i*4},fontSize===size && styles.selectedText]}>Aa</Text><Text style={[styles.optionLabel,fontSize===size && styles.selectedText]}>{[t("Small"),t("Default"),t("Large")][i]}</Text></Pressable>)}
-          </View></View>
-          <View style={[styles.preferenceGroup,styles.readingGroup]}><View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Reading background")}</Text><Text style={styles.imageHelp}>{t("Choose what appears behind the text.")}</Text></View>
-            <View>
-              <Pressable accessibilityRole="radio" accessibilityLabel={t("No image")} accessibilityState={{checked:background!=='images'}} aria-checked={background!=='images'} onPress={() => {setBackground(colorTheme); savePreference('background',colorTheme);}} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("No image")}</Text><Text style={styles.settingsMenuDescription}>{t("Use your app background color.")}</Text></View>{background !== 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
-              <Pressable accessibilityRole="radio" accessibilityLabel={t("With images")} accessibilityState={{checked:background==='images'}} aria-checked={background==='images'} onPress={() => {setBackground('images'); savePreference('background','images');}} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("With images")}</Text><Text style={styles.settingsMenuDescription}>{t("Show an image behind each chapter.")}</Text></View>{background === 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
-            </View>
-          </View>
-          <Pressable accessibilityRole="button" onPress={() => openChapterImages('reading')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'हर अध्याय के लिए चुनें या चित्र बदलें।':'Choose an image for a chapter or shuffle them.'}</Text></View></Pressable>
-          {background === 'images' && <View style={[styles.preferenceGroup,styles.readingGroup]}>
-            <View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Image style")}</Text><Text style={styles.imageHelp}>{t("Choose the look of your reading background.")}</Text></View>
-            <View style={styles.imagePreview} accessible accessibilityLabel={`${appLanguage==='hi'?'पृष्ठभूमि की झलक':'Background preview'}, ${imageTone === 'color' ? t("Color") : t("Black and white")}, ${t("Blur")} ${imageBlur} / 8`}>
-              <View pointerEvents="none" style={styles.fixedBackground}><FilterImage source={currentBackground?.source} style={styles.backgroundImage} resizeMode="cover" filters={imageFilters}/><View style={styles.backgroundScrim}/></View>
-              <Text style={styles.imagePreviewText}>{t("A moment to read.")}</Text>
-            </View>
-            <View>
-              {([['color',t("Color")],['monochrome',t("Black and white")]] as const).map(([value,label]) => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{checked:imageTone===value}} aria-checked={imageTone===value} onPress={() => {setImageTone(value); savePreference('image-tone',value);}} style={[styles.choiceRow,styles.readingChoiceRow]}><Text style={styles.readingOptionTitle}>{label}</Text>{imageTone===value && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>)}
-            </View>
-            <View><View style={styles.blurHeading}><Text accessibilityRole="header" style={styles.readingHeading}>{t("Blur")}</Text><Text style={styles.imageHelp}>{imageBlur === 0 ? t("None") : `${imageBlur} / 8`}</Text></View><Text style={styles.imageHelp}>{t("Soften the image behind the text.")}</Text>
-              <Slider accessibilityLabel={t("Background blur")} accessibilityValue={{min:0,max:8,now:imageBlur,text:imageBlur === 0 ? t("No blur") : `${appLanguage === 'hi' ? 'धुंधलापन' : 'Blur level'} ${imageBlur} / 8`}} minimumValue={0} maximumValue={8} step={1} value={imageBlur} onValueChange={setImageBlur} onSlidingComplete={value => {setImageBlur(value); savePreference('image-blur',String(value));}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
-              <View style={styles.blurLabels}><Text style={styles.optionLabel}>{t("None")}</Text><Text style={styles.optionLabel}>{t("More")}</Text></View>
-            </View>
-          </View>}
-          {background === 'images' && <View style={[styles.preferenceGroup,styles.readingGroup]}>
-            <View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Chapter images")}</Text><Text style={styles.imageHelp}>{appLanguage==='hi'?'सभी पुस्तकों में अपने आप चुनने के लिए चित्र।':'Images used for automatic selection across all books.'}</Text></View>
-            <View style={styles.imageGrid}>{bookImages.map((image, i) => <Pressable key={image.id} accessibilityRole="checkbox" accessibilityLabel={`${appLanguage === 'hi' ? 'पृष्ठभूमि चित्र' : 'Background image'} ${i + 1}`} accessibilityState={{checked:selectedImages.includes(image.id)}} aria-checked={selectedImages.includes(image.id)} onPress={() => toggleImage(image.id)} style={[styles.imageOption,selectedImages.includes(image.id) && styles.imageOptionSelected]}><Image source={image.thumbnail} style={styles.imageThumbnail} resizeMethod="resize"/>{selectedImages.includes(image.id) && <View style={styles.imageCheck}><Text style={styles.imageCheckText}>✓</Text></View>}</Pressable>)}</View>
-            <Pressable accessibilityRole="button" accessibilityState={{busy:addingImages}} disabled={addingImages} onPress={() => void addImages()} style={styles.addImages}><Text style={styles.addImagesText}>{addingImages ? t("Adding images…") : t("+ Add your images")}</Text></Pressable>
-          </View>}
-        </ScrollView> : <ScrollView {...settingsScrollProps('appearance')} contentContainerStyle={styles.settingsContent}>
-          <View style={styles.preferenceGroup}>
-            <View><Text style={styles.preferenceLabel}>{t("Color palette")}</Text><Text style={styles.imageHelp}>{t("Choose a coordinated set of colors for the app.")}</Text></View>
-            <View>{backgrounds.map(value => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={`${t(backgroundLabels[value])} ${appLanguage === 'hi' ? 'रंग योजना' : 'palette'}`} accessibilityState={{checked:colorTheme===value}} aria-checked={colorTheme===value} onPress={() => {setColorTheme(value); savePreference('color-theme',value); if (background !== 'images') {setBackground(value); savePreference('background',value);}}} style={styles.choiceRow}>
-              <Text style={styles.paletteName}>{t(backgroundLabels[value])}</Text><View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.paletteSwatches}><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].accent}]}/><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].paper}]}/><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].white}]}/></View><Text style={styles.choiceCheck} accessible={false}>{colorTheme===value ? '✓' : ''}</Text>
-            </Pressable>)}</View>
-          </View>
-          <View style={styles.preferenceGroup}><Text style={styles.preferenceLabel}>{t("How the colors are used")}</Text><View style={styles.colorHints}>
-            <Text style={styles.colorHint}><Text style={styles.colorHintStrong}>{t("Primary")}</Text> {t("· Buttons, icons and highlights.")}</Text>
-            <Text style={styles.colorHint}><Text style={styles.colorHintStrong}>{t("Secondary")}</Text> {t("· The main app and reading background.")}</Text>
-            <Text style={styles.colorHint}><Text style={styles.colorHintStrong}>{t("Tertiary")}</Text> {t("· Menus, controls and other surfaces.")}</Text>
-          </View></View>
-        </ScrollView>}
-      </SafeAreaView>;
-  const renderSettings = (page: SettingsPage) => isWideIPad
-    ? <ProfileSplitView currentPage={splitSettingsStack.at(-1) ?? 'language'} selectPage={next => setSplitSettingsStack([next])}
-        renderSettingsPage={renderSettingsPage} width={width} appLanguage={appLanguage} colors={colors}
-        profileTitle={profileTitle} profileCard={profileCard} settingsIcon={settingsIcon} t={t}/>
-    : renderSettingsPage(page);
+  const profileTitle = appLanguage === 'hi' ? 'प्रोफ़ाइल' : 'Profile';
+  const profileState: ProfileState = {
+    navigation:profileNavigation,profile,resourceBytes:downloadedResourceBytes(),
+    "account":{updateProfile,readingSyncEnabled,setReadingSync,onSaved:profileNavigation.afterSave},
+    menu:{openSettingsPage},
+    "walkthroughs":{walkthroughSaving,resetWalkthrough},
+    "dictionary":{dictionaryDownload,freedStorage,dictionaryInstalled,englishDictionary,installDictionaryFromSettings},
+    "downloads":{runtimeAvailable,voiceSelections,removeModel,voiceDownload,books,installedBooks,confirmRemoveBook,downloadedMusic,deleteMusic,dictionaryDownload,dictionaryInstalled,englishDictionary,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes},
+    "playback":{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,savePreference,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision},
+    "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,setMusicOverride,setting,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
+    "chapter-select":{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter},
+    "chapter-images":{pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage},
+    "reading":{defaultImmersive,setDefaultImmersive,savePreference,fontSize,setFontSize,background,setBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,setImageTone,setImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages},
+    "appearance":{colorTheme,setColorTheme,savePreference,background,setBackground},
+  };
 
   function switchReadingLanguage() {
     cancelPendingLanguageTap();
@@ -1544,7 +1347,7 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,
+  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ProfileStateContext.Provider value={profileState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},colorTheme,
       bookInformation:{bookInfo,busy:bookDownload!==null,
         removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
         onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);}},
@@ -1552,7 +1355,7 @@ export default function ReaderProvider({
         downloadLabel:freedStorage(englishDictionary?.downloadBytes ?? 0),
         onDownload:() => {if (dictionaryWord) void showWord(dictionaryWord,dictionaryLanguage,true);}},
       clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}}>{children}
-  </ReaderSectionsContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
+  </ReaderSectionsContext.Provider></ProfileStateContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({
   panel: {padding:16, paddingBottom:8, marginBottom:12, borderRadius:16, borderWidth:StyleSheet.hairlineWidth},
@@ -1565,4 +1368,4 @@ const syncBannerStyles = StyleSheet.create({
   actionText: {fontSize:15, fontWeight:'600'},
 });
 
-const createStyles = (colors: Palette) => StyleSheet.create({root:{flex:1,backgroundColor:colors.paper},loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},downloadBanner:{minHeight:48,flexDirection:"row",alignItems:"center",paddingHorizontal:20,gap:12,backgroundColor:colors.white},downloadBannerText:{flex:1,color:colors.ink,fontSize:14},downloadCancel:{color:colors.accent,fontSize:14,fontWeight:"600"},header:{paddingHorizontal:16,paddingTop:8,paddingBottom:8,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomWidth:1,borderColor:colors.line},language:{paddingVertical:10,paddingHorizontal:14,backgroundColor:colors.white,borderRadius:24},languageText:{fontWeight:'600',color:colors.ink},readerBack:{fontSize:34,lineHeight:40,color:colors.ink},playbackStatus:{minHeight:30,alignItems:"center",justifyContent:"center",paddingBottom:6},readerMenuOverlay:{position:"absolute",top:0,right:0,bottom:0,left:0,justifyContent:"flex-end",zIndex:10},readerMenuBackdrop:{position:"absolute",top:0,right:0,bottom:0,left:0},readerMenuTitle:{fontFamily:"serif",fontSize:22,color:colors.ink,marginBottom:8},readerMenuItem:{flex:1,fontSize:16,fontWeight:"600",color:colors.ink},profileButton:{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center'},profileGlyph:{width:24,height:24,transform:[{scale:0.85}]},profileHead:{position:'absolute',top:1,left:8,width:8,height:8,borderWidth:1.5,borderColor:colors.ink,borderRadius:4},profileShoulders:{position:'absolute',bottom:2,left:3,width:18,height:10,borderWidth:1.5,borderColor:colors.ink,borderTopLeftRadius:10,borderTopRightRadius:10,borderBottomWidth:0},settingsScreen:{flex:1,backgroundColor:colors.paper},settingsNavigationHeader:{minHeight:64,flexDirection:'row',alignItems:'center',paddingHorizontal:16,borderBottomWidth:1,borderColor:colors.line},settingsBackButton:{width:44,height:48,alignItems:'center',justifyContent:'center',marginRight:8},settingsNavigationTitle:{flex:1,fontSize:20,fontWeight:'600',color:colors.ink},settingsList:{paddingHorizontal:24,paddingTop:16,paddingBottom:32},settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},choiceRow:{minHeight:68,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:14,borderBottomWidth:1,borderColor:colors.line},choiceCheck:{fontSize:20,fontWeight:'600',color:colors.accent,minWidth:24,textAlign:'center'},paletteName:{flex:1,fontSize:16,color:colors.ink},paletteSwatches:{flexDirection:'row',gap:6},paletteSwatch:{width:24,height:24,borderRadius:12,borderWidth:1,borderColor:colors.line},colorHints:{gap:10},colorHint:{fontSize:14,lineHeight:21,color:colors.muted},colorHintStrong:{fontWeight:'600',color:colors.ink},settingsHeader:{flexDirection:'row',alignItems:'center',paddingHorizontal:20,paddingVertical:16,borderBottomWidth:1,borderColor:colors.line},settingsTitle:{flex:1,fontFamily:'serif',fontSize:24,color:colors.ink},backIcon:{fontSize:32,color:colors.ink,lineHeight:36},closeIcon:{fontSize:28,color:colors.muted},settingsMenu:{padding:24},settingsMenuRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,padding:20,borderRadius:16,backgroundColor:colors.white},settingsMenuText:{flex:1,gap:6},settingsMenuTitle:{fontSize:16,fontWeight:'600',color:colors.ink},settingsMenuDescription:{fontSize:14,color:colors.muted},settingsChevron:{fontSize:28,color:colors.muted},settingsContent:{gap:32,padding:24},preferenceGroup:{gap:16},readingGroup:{gap:12},readingHeading:{fontSize:17,lineHeight:24,fontWeight:'600',color:colors.ink},readingOptionTitle:{fontSize:16,lineHeight:24,fontWeight:'400',color:colors.ink},readingChoiceRow:{paddingLeft:8},preferenceLabel:{fontSize:14,fontWeight:'600',color:colors.ink},sizeOptions:{flexDirection:'row',gap:8},sizeOption:{flex:1,minHeight:88,borderRadius:12,backgroundColor:colors.paper,padding:12,alignItems:'center',justifyContent:'center',gap:8},selectedOption:{backgroundColor:colors.accent},selectedText:{color:colors.onAccent,fontWeight:'600'},sizeSample:{color:colors.ink},optionLabel:{fontSize:13,color:colors.muted},backgroundOption:{flex:1,alignItems:'center',gap:8,minHeight:72},imageSwatch:{overflow:'hidden',backgroundColor:colors.ink},swatchImage:{position:'absolute',width:'100%',height:'100%'},swatchCheck:{color:'#fff',fontSize:20,textShadowColor:'#000',textShadowRadius:4},imagePreview:{height:136,borderRadius:14,overflow:'hidden',justifyContent:'center',alignItems:'center',backgroundColor:'#181818'},imagePreviewText:{fontFamily:'serif',fontSize:20,color:'#fff'},blurHeading:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},blurSlider:{width:'100%',height:44,marginTop:8},blurLabels:{flexDirection:'row',justifyContent:'space-between'},imageHelp:{fontSize:13,lineHeight:20,color:colors.muted,marginTop:6},imageGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},imageOption:{width:72,height:92,borderRadius:12,overflow:'hidden',borderWidth:2,borderColor:'transparent'},imageOptionSelected:{borderColor:colors.accent},imageThumbnail:{width:'100%',height:'100%'},imageCheck:{position:'absolute',right:4,top:4,width:22,height:22,borderRadius:11,backgroundColor:colors.accent,alignItems:'center',justifyContent:'center'},imageCheckText:{color:colors.onAccent,fontSize:14,fontWeight:'700'},addImages:{alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:16,borderRadius:20,backgroundColor:colors.white},addImagesText:{color:colors.accent,fontWeight:'600'},swatch:{width:48,height:48,borderRadius:24,borderWidth:2,alignItems:'center',justifyContent:'center'},doneButton:{alignItems:'center'},main:{flex:1},fixedBackground:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden',backgroundColor:'#181818'},backgroundImage:{width:'100%',height:'100%'},filteredBackgroundImage:{position:'absolute',width:'100%',height:'100%'},backgroundScrim:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'rgba(0,0,0,0.64)'},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},eyebrow:{fontSize:10,fontWeight:'700',letterSpacing:1.6,color:colors.accent},reading:{flex:1},readingContent:{flexGrow:1,justifyContent:'center',paddingVertical:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},referenceGroup:{alignItems:'flex-start',gap:12,flex:1},lookupButton:{maxWidth:'100%',paddingHorizontal:16,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},lookupText:{fontSize:14,fontWeight:'600',color:colors.accent},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},heart:{fontSize:22,color:colors.accent},noteIcon:{fontSize:20,color:colors.ink},section:{flex:1,paddingHorizontal:28,paddingTop:12},title:{fontFamily:'serif',fontSize:32,color:colors.ink,marginTop:8,marginBottom:24},row:{paddingVertical:20,borderBottomWidth:1,borderColor:colors.line,flexDirection:'row',alignItems:'center',gap:16},rowLabel:{fontSize:10,letterSpacing:1,color:colors.accent,fontWeight:'700'},rowTitle:{fontSize:18,lineHeight:26,color:colors.ink,marginTop:8,fontFamily:'serif'},bookRow:{minHeight:148,paddingVertical:16,borderBottomWidth:1,borderColor:colors.line,flexDirection:"row",alignItems:"center",gap:18},bookCover:{width:76,height:114,borderRadius:5,backgroundColor:colors.line},chapterProgress:{marginTop:16,gap:8},progressLabels:{flexDirection:'row',justifyContent:'space-between',gap:8},progressText:{fontSize:13,color:colors.muted},progressTrack:{height:4,borderRadius:2,backgroundColor:colors.line,overflow:'hidden'},progressFill:{height:'100%',borderRadius:2,backgroundColor:colors.accent},arrow:{fontSize:22,color:colors.muted},empty:{color:colors.muted,lineHeight:24,marginTop:24},nav:{flexDirection:'row',borderTopWidth:1,borderColor:colors.line,backgroundColor:colors.white,paddingVertical:12},navItem:{flex:1,alignItems:'center',padding:8},navText:{fontSize:13,color:colors.muted},navActive:{color:colors.accent,fontWeight:'700'},dot:{width:4,height:4,borderRadius:2,marginTop:6},dotActive:{backgroundColor:colors.accent},overlay:{flex:1,justifyContent:'flex-end'},dictionaryOverlay:{flex:1,justifyContent:'flex-end'},dictionaryBackdrop:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'#0007'},dictionarySheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,paddingHorizontal:24,paddingBottom:32,maxHeight:'75%'},dictionaryLink:{fontSize:14,color:colors.accent,fontWeight:'600'},sheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:24},input:{minHeight:120,textAlignVertical:'top',backgroundColor:colors.paper,borderRadius:12,padding:16,color:colors.ink,fontSize:16},sheetActions:{flexDirection:'row',justifyContent:'flex-end',gap:12,marginTop:16},button:{paddingVertical:12,paddingHorizontal:18,borderRadius:20},buttonPrimary:{backgroundColor:colors.accent}});
+const createStyles = (colors: Palette) => StyleSheet.create({root:{flex:1,backgroundColor:colors.paper},loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},downloadBanner:{minHeight:48,flexDirection:"row",alignItems:"center",paddingHorizontal:20,gap:12,backgroundColor:colors.white},downloadBannerText:{flex:1,color:colors.ink,fontSize:14},downloadCancel:{color:colors.accent,fontSize:14,fontWeight:"600"},playbackStatus:{minHeight:30,alignItems:"center",justifyContent:"center",paddingBottom:6},readerMenuOverlay:{position:"absolute",top:0,right:0,bottom:0,left:0,justifyContent:"flex-end",zIndex:10},readerMenuBackdrop:{position:"absolute",top:0,right:0,bottom:0,left:0},readerMenuTitle:{fontFamily:"serif",fontSize:22,color:colors.ink,marginBottom:8},readerMenuItem:{flex:1,fontSize:16,fontWeight:"600",color:colors.ink},profileGlyph:{width:24,height:24,transform:[{scale:0.85}]},settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},settingsMenuTitle:{fontSize:16,fontWeight:'600',color:colors.ink},settingsMenuDescription:{fontSize:14,color:colors.muted},settingsChevron:{fontSize:28,color:colors.muted},readingHeading:{fontSize:17,lineHeight:24,fontWeight:'600',color:colors.ink},main:{flex:1},fixedBackground:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden',backgroundColor:'#181818'},backgroundImage:{width:'100%',height:'100%'},filteredBackgroundImage:{position:'absolute',width:'100%',height:'100%'},backgroundScrim:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'rgba(0,0,0,0.64)'},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},sheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:24},});

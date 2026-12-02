@@ -1,3 +1,2 @@
-import React from 'react';
-import { useReaderSections } from '../../../ReaderSections';
-export default function SettingsHome() {return <>{useReaderSections().renderSettings('menu')}</>;}
+import { ProfileScreen } from '../../../ProfileScreen';
+export default function SettingsHome() {return <ProfileScreen page="menu"/>;}
