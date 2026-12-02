@@ -1,3 +1,4 @@
+import { formatUiMessage } from './uiTranslations';
 import { createFeatureScope } from './featureScope';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Platform } from 'react-native';
@@ -15,11 +16,10 @@ function newImageId() { return `user-${Date.now()}-${Math.random().toString(36).
 function newImageSeed() { return Math.floor(Math.random() * 4294967295) || 1; }
 
 type UploadedImage = {id: string; filename: string; thumbFilename?: string};
-export function useReadingAppearance({setColorTheme, enqueuePreference, savePreference, appLanguage, t}: {
+export function useReadingAppearance({setColorTheme, enqueuePreference, savePreference, t}: {
   setColorTheme(value:ColorTheme):void;
   enqueuePreference(write:()=>Promise<unknown>):void;
   savePreference(key:string,value:string):void;
-  appLanguage:string;
   t(text:string):string;
 }) {
   const [background, setBackground] = useState<Background>('images');
@@ -133,8 +133,8 @@ export function useReadingAppearance({setColorTheme, enqueuePreference, savePref
       await writeAppDatabase(db => db.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?),(?,?)','chapter-background-seeds',JSON.stringify(nextSeeds),'chapter-background-overrides',JSON.stringify(nextOverrides)));
     });
     setBookImageSeeds(nextSeeds); setChapterOverrides(nextOverrides);
-    showShuffleMessage(activeImages.length<2 ? (appLanguage==='hi'?'केवल एक चित्र चुना गया है।':'Only one image is selected.') : background!=='images' ? (appLanguage==='hi'?'चित्र बदल गए। देखने के लिए पृष्ठभूमि चित्र चालू करें।':'Images shuffled. Turn on image backgrounds to see them.') : (appLanguage==='hi'?`${t(book.title)} के सभी चित्र बदल दिए गए।`:`${t(book.title)} chapter images shuffled.`));
-  }, [activeImages, bookImageSeeds, imageSeed, bookImages, chapterOverrides, enqueuePreference, showShuffleMessage, appLanguage, background, t]);
+    showShuffleMessage(activeImages.length<2 ? (t("Only one image is selected.")) : background!=='images' ? (t("Images shuffled. Turn on image backgrounds to see them.")) : (formatUiMessage(t("{0} chapter images shuffled."), t(book.title))));
+  }, [activeImages, bookImageSeeds, imageSeed, bookImages, chapterOverrides, enqueuePreference, showShuffleMessage, background, t]);
   const toggleImage = useCallback((id: string) => {
     const next = selectedImages.includes(id) ? selectedImages.filter(value => value !== id) : [...selectedImages, id];
     if (!next.length) { Alert.alert(t("Choose an image"), t("Keep at least one image selected.")); return; }

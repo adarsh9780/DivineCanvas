@@ -1,15 +1,12 @@
+import { formatUiMessage, translateUiVariant, localizeChapterTitle, localizeChapterDetail, localizeChapterProgress } from './uiTranslations';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, AppState, LayoutAnimation, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting } from './appDatabase';
-import { useAudioPlaylist } from 'expo-audio';
 import { useMusicLibraryState } from './useMusicLibrary';
 import { useReaderMusicPlayback } from './useReaderMusicPlayback';
 import { usePlaybackPreferencesState } from './usePlaybackPreferences';
-import { useNarrationTransport } from './useNarrationTransport';
-import { useNarrationEvents } from './useNarrationEvents';
-import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
 import { useAnnotationsState } from './useAnnotations';
 import { ReaderWalkthroughProvider, useReaderWalkthrough } from './useReaderWalkthrough';
 import { usePathname, useRouter } from 'expo-router';
@@ -27,7 +24,8 @@ import { ChapterScrubber } from './ChapterScrubber';
 import { MusicControlContext } from './MusicControl';
 import type { ModelSession } from './speech/modelSession';
 import { useVoiceModels } from './speech/useVoiceModels';
-import { useNarrationOwner, useNarrationQueue } from './useNarrationQueue';
+import { useReaderNarrationTransport } from './useReaderNarrationTransport';
+import { useNarrationQueue } from './useNarrationQueue';
 import { createDictionaryLookup } from './dictionaryLookup';
 import { DictionaryContext, useDictionaryState } from './DictionaryState';
 import { offlineDictionaryRepository } from './dictionary';
@@ -38,14 +36,15 @@ import { useAppLanguage } from './AppLanguage';
 import { ReaderHeaderContext, type ReaderHeaderState } from './ReaderHeader';
 import { ReaderViewportContext, type ReaderViewportState, type ScrollToPassage } from './ReaderViewport';
 import { ReaderPassagePage } from './ReaderPassagePage';
+import { useReaderPositionNavigation } from './useReaderPositionNavigation';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookText } from './useBookText';
 import { BookCatalogContext, useBookCatalog, useBookCatalogState } from './useBookCatalog';
 import { createBookTransfers } from './bookTransfers';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository } from './bookRepository';
-import type { BookEdition } from './bookCatalog';
-import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
+import { useBookEditionActions } from './useBookEditionActions';
+import { GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
 import { useBooksSession } from './BooksSession';
 import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
@@ -74,7 +73,6 @@ export default function ReaderProvider({
 
   const scrollToPassage = useRef<ScrollToPassage | null>(null);
   const attachScroll = useCallback((scroll:ScrollToPassage | null) => {scrollToPassage.current=scroll;}, []);
-  const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
   const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name' | 'userId'> | null>(null);
@@ -115,7 +113,7 @@ export default function ReaderProvider({
   const [screen, setScreen] = useState<Screen>('books');
   const bookCatalog = useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
   const {books, installedBooks} = useBookCatalogState(bookCatalog, state => state.library);
-  const {availableEdition, refreshInstalled} = bookCatalog;
+  const {refreshInstalled} = bookCatalog;
   const startupBooks = useRef(books);
 
   const [immersive, setImmersive] = useState(false);
@@ -139,11 +137,6 @@ export default function ReaderProvider({
     musicVolume, musicEnabled,
     playThroughoutApp, setMusicOverride, currentMusic, setCurrentMusic,
   } = usePlaybackPreferencesState(state => state, shallowEqual);
-  const [readAloud, setReadAloud] = useState(false);
-  const readAloudRef = useRef(false);
-  const [narrationOwnsControls, setNarrationOwnsControls] = useState(false);
-  const [remoteReadingPaused, setRemoteReadingPaused] = useState(false);
-
   const [touchingReader, setTouchingReader] = useState(false);
   const [chapterScrubbing,setChapterScrubbing] = useState(false);
   const [scrollingPassages,setScrollingPassages] = useState(false);
@@ -154,8 +147,6 @@ export default function ReaderProvider({
   const [continuationPending, setContinuationPending] = useState(false);
   const registerContinuation = useCallback((navigator:{advance:()=>boolean; hasMore:()=>boolean}|null) => {continuationNavigator.current=navigator; setContinuationPending(!!navigator?.hasMore());}, []);
   const onContinuationChange = useCallback(() => {setContinuationPending(!!continuationNavigator.current?.hasMore()); setInteractionCount(value => value+1);}, [setInteractionCount]);
-  const narrationNavigationRevision = useRef(0);
-  const {session:narrationQueue,attach:attachNarration,detach:detachNarration} = useNarrationOwner();
   const [voiceSettings, setVoiceSettings] = useState<string>();
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
   const dictionary = useMemo(() => createDictionaryLookup(dictionaryRepository, Platform.OS !== 'web'), [dictionaryRepository]);
@@ -167,17 +158,15 @@ export default function ReaderProvider({
     if (!open) router.push('/dictionary-sheet');
     return result;
   }
-  const [narrating, setNarrating] = useState(false);
-  const [narrationError,setNarrationError] = useState(false);
   const [speechCacheBytes,setSpeechCacheBytes] = useState(0);
   useEffect(() => {const timer=setTimeout(() => {try {pruneSpeechCache(); setSpeechCacheBytes(speechCacheSize());} catch { /* Cache is optional. */ }},0); return () => clearTimeout(timer);}, [pathname]);
-  const narrationPlayer = useAudioPlaylist({ updateInterval: 250 });
-  const narrationPreparing = usePlaybackStatus(narrationPlayer, isNarrationPreparing);
   const [appActive, setAppActive] = useState(AppState.currentState == null || AppState.currentState === 'active');
-  const backgroundPlaybackAvailable = Platform.OS !== 'web' &&
-    typeof narrationPlayer.setRemotePlaybackCompanion === 'function' &&
-    typeof narrationPlayer.resetRemoteTransport === 'function';
-  const nativeBackgroundAudio = backgroundPlaybackAvailable && backgroundReadingAudio;
+  const {
+    readAloud,armReadAloud,invalidateNarration,readAloudRef,narrationOwnsControls,remoteReadingPaused,narrationNavigationRevision,
+    narrationQueue,attachNarration,narrating,setNarrating,narrationError,setNarrationError,narrationPlayer,narrationPreparing,
+    backgroundPlaybackAvailable,nativeBackgroundAudio,narrationMetadata,prepareNarrationPlayback,stopNarration,
+    stopReadAloud,resumeReadAloud,pauseReadAloud,
+  } = useReaderNarrationTransport({activeBook, getPosition:session.getPosition, backgroundReadingAudio, t});
   const readingAudioAllowed = appActive || nativeBackgroundAudio;
   const readingOpen = screen === 'read' && pathname === '/reader';
   const {previewMusic, setPreviewMusic, pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic}
@@ -285,15 +274,14 @@ export default function ReaderProvider({
     const reportId = await queueTranslationReport(database, { bookId, passageId, language, edition, message });
     const result = await flushTranslationReports(database, reportId).catch(() => 'queued');
     setReportTarget(null);
-    const hindi = appLanguage === 'hi';
     if (result === 'sent') {
-      Alert.alert(hindi ? 'रिपोर्ट भेज दी गई' : 'Report sent');
+      Alert.alert(t("Report sent"));
     } else if (result === 'rejected') {
-      Alert.alert(hindi ? 'रिपोर्ट नहीं भेजी जा सकी' : 'Report couldn’t be sent',
-        hindi ? 'रिपोर्ट इस डिवाइस पर सहेजी गई है।' : 'The report is saved on this device.');
+      Alert.alert(t("Report couldn’t be sent"),
+        t("The report is saved on this device."));
     } else {
-      Alert.alert(hindi ? 'रिपोर्ट सहेजी गई' : 'Report saved',
-        hindi ? 'ऐप खुला रहने पर हम फिर से भेजने की कोशिश करेंगे।' : 'We’ll try again while the app is open.');
+      Alert.alert(t("Report saved"),
+        t("We’ll try again while the app is open."));
     }
   }
 
@@ -310,7 +298,7 @@ export default function ReaderProvider({
     const database = db.current;
     if (!passage || !database || session.getSnapshot().bookId !== book.id) return;
     const previousIndex = session.getPosition();
-    if (!fromNarration && previousIndex !== i) narrationNavigationRevision.current++;
+    if (!fromNarration && previousIndex !== i) invalidateNarration();
     if (i !== previousIndex) { clearSelection(); }
     resetWordTap();
     session.jumpToPassage(book,passage.id);
@@ -324,7 +312,7 @@ export default function ReaderProvider({
         } catch { /* The offline position has already been saved. */ }
       }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, books, createProgressStore, clearSelection, resetWordTap, session, progress, t, readingSyncEnabled, profileUserId]);
+  }, [activeBookId, books, createProgressStore, clearSelection, resetWordTap, session, progress, t, readingSyncEnabled, profileUserId, invalidateNarration]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
@@ -343,90 +331,50 @@ export default function ReaderProvider({
     }
   }
   function openBookInfo(book:Book) { setBookInfo(book); router.push('/book-info'); }
-  const narrationMetadata = useCallback((position: number) => {
-    const passage = passages.at(position);
-    if (!passage) return {title:t(activeBook.title), artist:'DivineCanvas'};
-    const reference = activeBookId === GITA_BOOK_ID
-      ? `${passage.chapter}.${passage.label.replace(/^TEXTS?\s+/i, '')}`
-      : `${passage.chapterTitle} · ${passage.label}`;
-    return { title: `${t(activeBook.title)} · ${reference}`, artist: 'DivineCanvas' };
-  }, [passages, activeBookId, activeBook.title, t]);
-
-  const {clearNarrationControls, prepareNarrationPlayback} = useNarrationTransport({
-    narrationPlayer, narrationQueue, readAloudRef, getPosition:session.getPosition, narrationMetadata,
-    setNarrationOwnsControls, setRemoteReadingPaused,
-  });
-
-  const stopNarration = useCallback(() => {
-    const session = detachNarration();
-    if (session?.background) clearNarrationControls();
-    session?.queue.dispose();
-    setNarrating(false);
-  }, [clearNarrationControls, detachNarration, setNarrating]);
-
-  const stopReadAloud = useCallback(() => {
-    readAloudRef.current = false;
-    setReadAloud(false);
-    stopNarration();
-  }, [stopNarration, setReadAloud]);
-
-  const narrationEvents = useMemo(() => ({
-    failed(error: unknown) {
-      console.warn('Could not play narration:', error);
-      setNarrationError(true);
-      stopReadAloud();
-    },
-    remotePlaybackChanged(playing: boolean) {
-      readAloudRef.current = playing;
-      setReadAloud(playing);
-      setNarrating(playing);
-      setRemoteReadingPaused(!playing);
-    },
-  }), [stopReadAloud, setNarrationError, setReadAloud, setNarrating, setRemoteReadingPaused]);
-  useNarrationEvents(narrationPlayer, narrationQueue, backgroundPlaybackAvailable, narrationEvents);
-
   const {
     installed:modelInstalled, downloadBytes:modelDownloadBytes, storageBytes:voiceStorageBytes,
     runtimeAvailable, voiceSelections, modelRevision, downloadingModel, voiceDownload,
     updateVoiceSelections, downloadModel, previewVoice, beginPreview, removeModel, cancelDownload, isBusy, synthesize,
-  } = useVoiceModels({createVoiceSession, stopReadAloud, savePreference, t, appLanguage, initialValues:voiceSettings});
+  } = useVoiceModels({createVoiceSession, stopReadAloud, savePreference, t, initialValues:voiceSettings});
   const voiceInstalled = runtimeAvailable && modelRevision >= 0 && modelInstalled(voiceSelections[language].model);
   const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
   const requestVoice = useCallback((passage: Passage, targetBookId:string = activeBookId, targetLanguage:'en'|'hi'|'sa' = language) => {
     if (!runtimeAvailable) {Alert.alert(t("Development build needed"), t("The offline voice requires an app build with the speech runtime. Expo Go cannot run it.")); return;}
     if (isBusy()) {Alert.alert(t("Download in progress"), t("The reading voice is already downloading.")); return;}
-    Alert.alert(t("Download offline voice?"), `${voiceSelections[targetLanguage].model} · ${appLanguage==='hi'?'अधिकतम':'up to'} ${(modelDownloadBytes(voiceSelections[targetLanguage].model)/1000000).toFixed(1)} MB`, [
+    Alert.alert(t("Download offline voice?"), `${voiceSelections[targetLanguage].model} · ${t("up to")} ${(modelDownloadBytes(voiceSelections[targetLanguage].model)/1000000).toFixed(1)} MB`, [
       {text:t("Not now"), style:'cancel'},
       {text:t("Download"), onPress:() => {setPendingVoiceStart({bookId:targetBookId, passageId:passage.id, language:targetLanguage}); void downloadModel(voiceSelections[targetLanguage].model).then(result=>{if(result!=='success')setPendingVoiceStart(null);});}},
     ]);
-  }, [activeBookId, downloadModel, isBusy, language, modelDownloadBytes, runtimeAvailable, t, setPendingVoiceStart, voiceSelections, appLanguage]);
+  }, [activeBookId, downloadModel, isBusy, language, modelDownloadBytes, runtimeAvailable, t, setPendingVoiceStart, voiceSelections]);
 
   function cancelVoiceDownload() {setPendingVoiceStart(null); cancelDownload();}
-  function freedStorage(bytes:number) {
+  const freedStorage = useCallback((bytes:number) => {
     const size=`${(bytes/1e6).toFixed(1)} MB`;
-    return appLanguage==='hi'?`${size} जगह खाली होगी`:`Frees ${size}`;
-  }
+    return formatUiMessage(t("Frees {0}"), size);
+  }, [t]);
   function downloadedResourceBytes() {
     const modelTotal = voiceStorageBytes();
     const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? installedBooks[book.id]?.bytes ?? 0 : 0),0);
     const musicTotal = MUSIC_TRACKS.reduce((sum,track)=>sum+(track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id] ? track.bytes : 0),0);
     return modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : 0);
   }
-  function confirmRemoveDictionary() {
-    Alert.alert(t("Remove download?"), `${t("English dictionary")} · ${freedStorage((englishDictionary?.installedBytes() ?? 0))}\n\n${appLanguage==='hi'?'अंग्रेज़ी शब्दकोश फिर डाउनलोड करने तक ऑफ़लाइन उपलब्ध नहीं होगा।':'Offline English word lookup will be unavailable until you download the dictionary again.'}`, [
+  const deleteDictionary = useCallback(async () => {
+    try {await dictionary.removeEnglish();}
+    catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
+  }, [dictionary,t]);
+  const confirmRemoveDictionary = useCallback(() => {
+    Alert.alert(t("Remove download?"), `${t("English dictionary")} · ${freedStorage(dictionary.english?.installedBytes() ?? 0)}\n\n${t("Offline English word lookup will be unavailable until you download the dictionary again.")}`, [
       {text:t("Cancel"),style:'cancel'},
       {text:t("Remove download"),style:'destructive',onPress:deleteDictionary},
     ]);
-  }
-  async function deleteDictionary() {
-    try {await dictionary.removeEnglish();}
-    catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
-  }
-  async function installDictionaryFromSettings() {
-    if (!englishDictionary || dictionary.getSnapshot().progress !== null || (dictionaryInstalled && !englishDictionary.canUpgrade())) return;
-    try { await dictionary.installEnglish(); }
-    catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
-  }
+  }, [deleteDictionary,dictionary,freedStorage,t]);
+  const installDictionaryFromSettings = useCallback(async () => {
+    const englishDictionary = dictionary.english;
+    if (!englishDictionary || dictionary.getSnapshot().progress !== null ||
+        (dictionary.getSnapshot().installed && !englishDictionary.canUpgrade())) return;
+    try {await dictionary.installEnglish();}
+    catch {Alert.alert(t("Dictionary download failed"), t("The dictionary could not be downloaded. Check your internet connection and try again later."));}
+  }, [dictionary,t]);
   const narrationAllowed = ready && readingOpen && readingAudioAllowed && !walkthroughVisible &&
     editing === null && !dictionaryOpen && sharingId === null;
   useEffect(() => {
@@ -443,11 +391,10 @@ export default function ReaderProvider({
       if (autoScrollEnabled) {
         setAutoScrollEnabled(false);
       }
-      readAloudRef.current = true;
-      setReadAloud(true);
+      armReadAloud();
     }, 0);
     return () => clearTimeout(timer);
-  }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, setAutoScrollEnabled]);
+  }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, setAutoScrollEnabled, armReadAloud]);
 
 
   const generateNarration = useCallback((position: number, signal: AbortSignal) => {
@@ -509,42 +456,8 @@ export default function ReaderProvider({
     if (autoScrollEnabled) {
       setAutoScrollEnabled(false);
     }
-    readAloudRef.current = true;
-    setReadAloud(true);
-    const session = narrationQueue.current;
-    if (session?.queue.position === index) {
-      narrationPlayer.resetRemoteTransport?.();
-      setRemoteReadingPaused(false);
-      const revision = narrationNavigationRevision.current;
-      void prepareNarrationPlayback(session.queue, session.background).then(canPlay => {
-        if (!canPlay || !readAloudRef.current || narrationQueue.current !== session || narrationNavigationRevision.current !== revision) return;
-        session.queue.resume();
-        setNarrating(true);
-      }).catch(error => {
-        if (narrationQueue.current !== session || narrationNavigationRevision.current !== revision) return;
-        stopReadAloud();
-        setNarrationError(true);
-        console.warn('Could not resume read-aloud:', error);
-      });
-    }
+    resumeReadAloud(index);
   }
-
-  function pauseReadAloud() {
-    readAloudRef.current = false;
-    const session = narrationQueue.current;
-    if (session?.queue.hasStarted) {
-      session.queue.pause();
-      if (session.background) clearNarrationControls();
-      setNarrating(false);
-    } else {
-      stopNarration();
-    }
-    setReadAloud(false);
-  }
-
-  useEffect(() => () => {
-    detachNarration()?.queue.dispose();
-  }, [detachNarration]);
 
   const advanceContinuation = useCallback(() => continuationNavigator.current?.advance(), []);
   const advancePassage = useCallback((position: number) => {
@@ -561,23 +474,16 @@ export default function ReaderProvider({
     interactionCount, advanceContinuation, advancePassage,
   });
 
-  function jump(i: number) { if (i < 0) return; pendingChapterJump.current=i; rememberPosition(i); setScreen('read'); router.back(); }
-  function selectChapter(i:number) {
-    if (i<0) return;
-    pendingChapterJump.current=i;
-    rememberPosition(i);
-    router.back();
-  }
-  useEffect(() => {
-    if (!isBooksActive || pendingChapterJump.current===null) return;
-    const target=pendingChapterJump.current;
-    const frame=requestAnimationFrame(() => {
-      if (!scrollToPassage.current) return;
-      scrollToPassage.current(target,false);
-      pendingChapterJump.current=null;
-    });
-    return () => cancelAnimationFrame(frame);
-  },[isBooksActive,index]);
+  const returnToReader = useCallback(() => setScreen('read'), [setScreen]);
+  const goBack = useCallback(() => router.back(), [router]);
+  const {jump,selectChapter,previewChapterPosition,selectChapterPosition} = useReaderPositionNavigation({
+    position:index, active:isBooksActive, session, scroll:scrollToPassage, rememberPosition,
+    invalidateNarration, back:goBack, returnToReader,
+  });
+  const {installBook,showBookUpdate,confirmRemoveBook} = useBookEditionActions({
+    catalog:bookCatalog, transfers:bookTransfers, appLanguage, t, freedStorage,
+    openInstalled:book => openBook(book,true,true),
+  });
   function openBook(book: Book, justDownloaded = false, startReading = false) {
     if (!justDownloaded && bookTransfers.getSnapshot()?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
@@ -592,8 +498,7 @@ export default function ReaderProvider({
         if (autoScrollEnabled) {
           setAutoScrollEnabled(false);
         }
-        readAloudRef.current = true;
-        setReadAloud(true);
+        armReadAloud();
       } else {
         const passage = book.passages.at(next);
         if (passage) requestVoice(passage,book.id,targetLanguage);
@@ -604,47 +509,9 @@ export default function ReaderProvider({
     offerWalkthrough();
     savePreference('active-book', book.id);
   }
-  async function installBook(book:Book, startReading = false, edition = availableEdition(book.id)) {
-    if (!edition || bookTransfers.busy()) return;
-    const compatibleBook = catalogBook(edition);
-    if (!compatibleBook) return;
-    try {
-      const installed = await bookTransfers.install(compatibleBook, edition);
-      if (installed && startReading) openBook(compatibleBook, true, true);
-    } catch (error) {
-      console.warn('Could not install book edition', error);
-      Alert.alert(t("Download failed"), appLanguage === 'hi' ? 'किताब इंस्टॉल नहीं हो सकी। कृपया फिर प्रयास करें।' : 'The book could not be installed. Please try again.');
-    }
-  }
-  function showBookUpdate(book:Book, edition:BookEdition) {
-    const title = installedBooks[book.id] ? (appLanguage === 'hi' ? `${t(book.title)} का नया संस्करण` : `Update ${t(book.title)}`) : t(book.title);
-    const details = `${appLanguage === 'hi' ? 'संस्करण' : 'Version'} ${edition.version} · ${(edition.bytes / 1e6).toFixed(1)} MB\n\n${appLanguage === 'hi' ? 'क्या नया है' : 'What’s new'}\n${edition.notes}`;
-    Alert.alert(title, details, [
-      {text:t('Cancel'), style:'cancel'},
-      {text:appLanguage === 'hi' ? 'डाउनलोड करें' : 'Download', onPress:() => void installBook(book, false, edition)},
-    ]);
-  }
-  function confirmRemoveBook(book:Book) {
-    if (bookTransfers.busy() || !installedBooks[book.id]) return;
-    const size=freedStorage(installedBooks[book.id].bytes);
-    const impact=appLanguage==='hi'?'फिर डाउनलोड करने तक यह किताब ऑफ़लाइन उपलब्ध नहीं होगी। पढ़ने की स्थिति, सहेजे गए अंश और नोट्स इस डिवाइस पर रहेंगे।':'This book will be unavailable offline until you download it again. Your reading progress, saved passages, and notes will stay on this device.';
-    Alert.alert(t("Remove download?"), `${t(book.title)} · ${size}\n\n${impact}`, [
-      {text:t("Cancel"),style:'cancel'},
-      {text:t("Remove download"),style:'destructive',onPress:() => { void (async () => {
-        try {
-          await bookTransfers.remove(book.id);
-        } catch {Alert.alert(t("Could not remove download"), t("Please try again."));}
-      })();}},
-    ]);
-  }
-  const localChapter = useCallback((title:string) => appLanguage === 'hi' ? t(title).replace(/Vol\. ([IVX]+) · Chapter (.+)/, 'खंड $1 · अध्याय $2') : title, [appLanguage,t]);
-  const localProgress = useCallback((label:string) => {
-    if (appLanguage !== 'hi') return label;
-    return label.replace(/^Not started · (\d+) (?:verses|passages)$/, (_m,n) => `आरंभ नहीं किया · ${n} ${activeBook.progressUnit === 'verse' ? 'श्लोक' : 'अंश'}`)
-      .replace(/^(?:Verses?|Passages?) ([\d–]+) of (\d+)$/, (_m,n,total) => `${activeBook.progressUnit === 'verse' ? 'श्लोक' : 'अंश'} ${n} / ${total}`);
-  }, [appLanguage,activeBook.progressUnit]);
+  const localChapter = useCallback((title:string) => localizeChapterTitle(title,appLanguage,t), [appLanguage,t]);
   const chapterItems = useMemo(() => chapters.map(c => ({
-    key: String(c.number), title: localChapter(c.title), detail: c.detail ? (appLanguage === 'hi' ? c.detail.replace(/VOLUME ([IVX]+) · ENTRY (\d+)/, 'खंड $1 · प्रविष्टि $2') : c.detail) : `${appLanguage === 'hi' ? 'अध्याय' : 'CHAPTER'} ${String(c.number).padStart(2, '0')}`,
+    key: String(c.number), title: localChapter(c.title), detail: c.detail ? localizeChapterDetail(c.detail,appLanguage,t) : `${t("CHAPTER")} ${String(c.number).padStart(2, '0')}`,
     progress: (() => {
       const range = passages.chapterRange(c.number);
       const saved = passages.indexOfId(chapterPositions[c.number]);
@@ -653,14 +520,14 @@ export default function ReaderProvider({
       const result = activeBook.progressUnit === 'verse'
         ? chapterReadingProgress(gitaPassages, c.number, chapterPositions[c.number], 'verse')
         : {percent:total ? Math.round(at / total * 100) : 0, label:at ? `Passage ${at} of ${total}` : `Not started · ${total} passages`};
-      return {...result,label:localProgress(result.label)};
+      return {...result,label:localizeChapterProgress(result.label,appLanguage,activeBook.progressUnit,t)};
     })(),
     idx: (() => {
       const range = passages.chapterRange(c.number);
       const saved = passages.indexOfId(chapterPositions[c.number]);
       return range ? (saved >= range.first && saved < range.first + range.count ? saved : range.first) : -1;
     })(),
-  })), [chapters, passages, chapterPositions, activeBook.progressUnit, appLanguage, localChapter, localProgress]);
+  })), [chapters, passages, chapterPositions, activeBook.progressUnit, appLanguage, localChapter, t]);
   const useBookImages = background === 'images';
   const currentBackground = imageForChapter(activeBook.id,passages.at(index)?.chapter ?? 1);
   const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
@@ -675,7 +542,7 @@ export default function ReaderProvider({
     }
   }, [cancelPendingLanguageTap, previewMusic, setPreviewMusic, musicFailed, musicRequested, retryMusic, readingOpen, pauseMusic, setMusicError, setMusicOverride]);
   const musicActionLabel = musicFailed && musicRequested ? t("Music unavailable. Tap to retry")
-    : musicRequested ? (appLanguage==='hi'?'संगीत रोकें':'Pause music') : (appLanguage==='hi'?'संगीत चलाएँ':'Play music');
+    : musicRequested ? (t("Pause music")) : (t("Play music"));
   const musicControlState = useMemo(() => ({
     label:musicActionLabel, disabled:!ready, loading:waitingForMusic,
     failed:musicFailed && musicRequested, playing:musicRequested, toggle:toggleReadingMusic,
@@ -686,22 +553,22 @@ export default function ReaderProvider({
     if (current.hideTabs !== hideTabs) tabStore.update({...current,hideTabs});
   }, [hideTabs,tabStore]);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
-  const profileTitle = appLanguage === 'hi' ? 'प्रोफ़ाइल' : 'Profile';
+  const profileTitle = t("Profile");
   function switchReadingLanguage() {
     cancelPendingLanguageTap();
     clearSelection();
     resetWordTap();
     const next=activeBook.languages[(activeBook.languages.indexOf(language)+1)%activeBook.languages.length];
-    if (next !== language) narrationNavigationRevision.current++;
+    if (next !== language) invalidateNarration();
     session.setLanguage(next);
     void setting('language',next);
   }
   function toggleReaderNarration() {
     cancelPendingLanguageTap();
     if (narrationError) {
-      Alert.alert(appLanguage==='hi'?'पठन शुरू नहीं हुआ':'Read-aloud could not start', appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.', [
-        {text:appLanguage==='hi'?'बंद करें':'Close',style:'cancel'},
-        {text:appLanguage==='hi'?'फिर प्रयास करें':'Try again',onPress:() => toggleReadAloud(true)},
+      Alert.alert(t("Read-aloud could not start"), t("Please try again."), [
+        {text:t("Close"),style:'cancel'},
+        {text:t("Try again"),onPress:() => toggleReadAloud(true)},
       ]);
     } else if (readAloudRef.current) pauseReadAloud();
     else toggleReadAloud(true);
@@ -710,14 +577,14 @@ export default function ReaderProvider({
   const compactReaderControls=width-insets.left-insets.right < 48+44+languageControlWidth+44*3+8*3+32+16;
   const narrationUnavailable=!windowRows[index];
   const narrationLoading=readAloud && narrationPreparing;
-  const narrationActionLabel=narrationError ? (appLanguage==='hi'?'पठन में त्रुटि। फिर प्रयास करें':'Read-aloud error. Tap to retry') : narrationLoading ? (appLanguage==='hi'?'पठन तैयार हो रहा है। रद्द करने के लिए छुएँ':'Preparing read-aloud. Tap to cancel') : readAloud ? t("Pause read aloud") : t("Play read aloud");
+  const narrationActionLabel=narrationError ? (t("Read-aloud error. Tap to retry")) : narrationLoading ? (t("Preparing read-aloud. Tap to cancel")) : readAloud ? t("Pause read aloud") : t("Play read aloud");
   const bookActions: ReaderHeaderState['bookActions'] = [
-            {id:'like',title:Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse'),state:Object.hasOwn(saved,currentPassage.id)?'on':'off'},
-            {id:'note',title:notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')},
-            ...(translationReportsEnabled && currentText?.[language] ? [{ id:'report', title:appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue' }] : []),
+            {id:'like',title:Object.hasOwn(saved,currentPassage.id) ? (t("Unlike this verse")) : (t("Like this verse")),state:Object.hasOwn(saved,currentPassage.id)?'on':'off'},
+            {id:'note',title:notes[currentPassage.id] ? (t("Edit note")) : (t("Write a note"))},
+            ...(translationReportsEnabled && currentText?.[language] ? [{ id:'report', title:t("Report a translation issue") }] : []),
             {id:'saved',title:t("Saved verses and notes")},
-            {id:'images',title:appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'},
-            {id:'shuffle',title:appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'},
+            {id:'images',title:translateUiVariant(t, "Chapter images", "chapter settings")},
+            {id:'shuffle',title:t("Shuffle images")},
             {id:'settings',title:profileTitle},
           ];
   const headerState: ReaderHeaderState = {
@@ -770,15 +637,6 @@ export default function ReaderProvider({
       return {key:passage.id, title:(savedText[passage.id]?.[language] ?? passage[language]) || passage.label,
         detail:notes[passage.id] || passage.label, idx};
     });
-  function previewChapterPosition(target:number) {
-    if (target !== index) narrationNavigationRevision.current++;
-    scrollToPassage.current?.(target,false);
-    session.previewPosition(target);
-  }
-  function selectChapterPosition(target:number) {
-    rememberPosition(target);
-    requestAnimationFrame(() => scrollToPassage.current?.(target,false));
-  }
   const viewport: ReaderViewportState = {
     attachScroll, passages, viewportKey:`${activeBook.id}-${readerHeight}-${width}`, pageHeight:readerHeight,
     scrollEnabled:sharingId === null && !pinching && !chapterScrubbing, textWindow,
@@ -802,9 +660,9 @@ export default function ReaderProvider({
         const bounds=passages.chapterRange(item.chapter);
         if (!bounds) return null;
         const {first,count}=bounds;
-        const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
+        const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? t('Gita') : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE',t('PASSAGE')) : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
-        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); clearSelection(); resetWordTap();} setChapterScrubbing(active);}} onPreview={position => previewChapterPosition(first+position)} onSelect={position => selectChapterPosition(first+position)}/>;
+        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={t("Chapter position")} reference={reference} referenceLabel={referenceLabel} hint={t("Touch and drag to change passage.")} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); clearSelection(); resetWordTap();} setChapterScrubbing(active);}} onPreview={position => previewChapterPosition(first+position)} onSelect={position => selectChapterPosition(first+position)}/>;
       })(),
   };
   const readerScene: ReaderSceneState = {

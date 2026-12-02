@@ -1,3 +1,4 @@
+import { translateUiVariant } from '../uiTranslations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, NativeModules, Platform } from 'react-native';
 import * as Network from 'expo-network';
@@ -17,11 +18,10 @@ type Options = {
   stopReadAloud(): void;
   savePreference(key: string, value: string): void;
   t(text: string): string;
-  appLanguage: string;
   initialValues?: string;
 };
 
-export function useVoiceModels({createVoiceSession, stopReadAloud, savePreference, t, appLanguage, initialValues}: Options) {
+export function useVoiceModels({createVoiceSession, stopReadAloud, savePreference, t, initialValues}: Options) {
   const [work] = useState(() => createVoiceWork(createVoiceSession?.() ?? createModelSession(createVoiceModel)));
   const [editedSelections, setSelections] = useState<VoiceSelections>();
   const [modelRevision, setModelRevision] = useState(0);
@@ -31,7 +31,6 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
   const currentSelections = useRef(voiceSelections);
   useEffect(() => {currentSelections.current = voiceSelections;}, [voiceSelections]);
   const runtimeAvailable = Platform.OS !== 'web' && !!NativeModules.Onnxruntime;
-  const hindi = appLanguage === 'hi';
 
   useEffect(() => () => { void work.dispose().catch(console.warn); }, [work]);
 
@@ -45,17 +44,17 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
         const network = await Network.getNetworkStateAsync().catch((): Network.NetworkState => ({}));
         if (signal.aborted) return 'cancelled';
         if (networkOffline(network)) {
-          if (!quiet) Alert.alert(hindi ? 'इंटरनेट से जुड़ें' : 'Connect to download');
+          if (!quiet) Alert.alert(t("Connect to download"));
           return 'offline';
         }
         const bytes = modelDownloadBytes(model);
         if (needsCellularConfirmation(network, bytes)) {
           const accepted = await new Promise<boolean>(resolve => Alert.alert(
-            hindi ? 'मोबाइल डेटा से डाउनलोड करें?' : 'Download using mobile data?',
+            t("Download using mobile data?"),
             `${(bytes / 1e6).toFixed(1)} MB`,
             [
-              {text:hindi ? 'रद्द करें' : 'Cancel', style:'cancel', onPress:() => resolve(false)},
-              {text:hindi ? 'डाउनलोड' : 'Download', onPress:() => resolve(true)},
+              {text:t("Cancel"), style:'cancel', onPress:() => resolve(false)},
+              {text:translateUiVariant(t, "Download", "download action"), onPress:() => resolve(true)},
             ],
             {cancelable:true, onDismiss:() => resolve(false)},
           ));
@@ -82,7 +81,7 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
       }
     });
     return result ?? 'cancelled';
-  }, [runtimeAvailable, t, work, hindi, stopReadAloud]);
+  }, [runtimeAvailable, t, work, stopReadAloud]);
 
   const removeModel = useCallback(async (model: VoiceModel) => {
     await work.maintain(async signal => {
@@ -91,7 +90,7 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
       );
       if (inUse()) return;
       if (model === 'paradee' && voiceLabInstalled('kokoro')) {
-        Alert.alert(hindi ? 'Kokoro के लिए Paradee आवश्यक है' : 'Paradee is needed by Kokoro', hindi ? 'पहले Kokoro हटाएँ।' : 'Remove Kokoro first.');
+        Alert.alert(t("Paradee is needed by Kokoro"), t("Remove Kokoro first."));
         return;
       }
       try {
@@ -105,7 +104,7 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
         if (!signal.aborted) Alert.alert(t("Could not remove voice"), error instanceof Error ? error.message : t("Please try again."));
       }
     });
-  }, [work, hindi, stopReadAloud, t]);
+  }, [work, stopReadAloud, t]);
   const updateVoiceSelections = useCallback((next: VoiceSelections) => {
     if (work.isBusy()) return;
     stopReadAloud();

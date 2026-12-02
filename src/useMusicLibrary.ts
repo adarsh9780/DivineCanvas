@@ -9,11 +9,10 @@ type Options = {
   previewScope: string;
   preferences: Pick<ReturnType<typeof usePlaybackPreferences>,
     'musicOrder' | 'musicExcluded' | 'saveMusicOrder' | 'saveMusicExcluded' | 'selectCurrentMusic' | 'currentMusic'>;
-  appLanguage: string;
   t(text: string): string;
 };
 
-export function useMusicLibrary({previewScope, preferences, appLanguage, t}: Options) {
+export function useMusicLibrary({previewScope, preferences, t}: Options) {
   const {musicOrder, musicExcluded, saveMusicOrder, saveMusicExcluded, selectCurrentMusic, currentMusic} = preferences;
   useEffect(() => {removeRetiredMusic();}, []);
   const [downloadedMusic,setDownloadedMusic] = useState<Record<string,boolean>>(() => Object.fromEntries(MUSIC_TRACKS.map(track => [track.id,musicDownloaded(track)])));
@@ -38,9 +37,9 @@ export function useMusicLibrary({previewScope, preferences, appLanguage, t}: Opt
     try {
       await downloadMusic(track,progress => setMusicDownloads(current => ({...current,[track.id]:progress})));
       setDownloadedMusic(current => ({...current,[track.id]:true}));
-    } catch (error) {Alert.alert(appLanguage==='hi'?'संगीत डाउनलोड नहीं हो सका':'Could not download music',error instanceof Error ? error.message : t('Please try again.'));}
+    } catch (error) {Alert.alert(t("Could not download music"),error instanceof Error ? error.message : t('Please try again.'));}
     finally {musicTransfers.current.delete(track.id);setMusicDownloads(current => {const next={...current}; delete next[track.id]; return next;});}
-  }, [appLanguage, t]);
+  }, [t]);
   const deleteMusic = useCallback((track:MusicTrack) => {
     try {
       if (previewMusic===track.id) setPreviewMusic(null);
@@ -52,8 +51,8 @@ export function useMusicLibrary({previewScope, preferences, appLanguage, t}: Opt
       } else if (nextExcluded.length!==musicExcluded.length) {saveMusicExcluded(nextExcluded);}
       if (currentMusic===track.id) {const next=remaining[0] ?? DEFAULT_MUSIC_ID; selectCurrentMusic(next);}
       setDownloadedMusic(current => ({...current,[track.id]:false}));
-    } catch {Alert.alert(appLanguage==='hi'?'संगीत हटाया नहीं जा सका':'Could not remove music',t('Please try again.'));}
-  }, [previewMusic, setPreviewMusic, musicExcluded, musicQueue, saveMusicExcluded, currentMusic, selectCurrentMusic, appLanguage, t]);
+    } catch {Alert.alert(t("Could not remove music"),t('Please try again.'));}
+  }, [previewMusic, setPreviewMusic, musicExcluded, musicQueue, saveMusicExcluded, currentMusic, selectCurrentMusic, t]);
   const shuffleMusic = useCallback(() => {
     const order = shuffleSelectedMusic(musicOrder, playableMusic);
     saveMusicOrder(order);
@@ -65,18 +64,18 @@ export function useMusicLibrary({previewScope, preferences, appLanguage, t}: Opt
   }, [musicOrder, playableMusic, saveMusicOrder, selectCurrentMusic]);
   const selectMusic = useCallback((track:MusicTrack) => {
     const id=track.id;
-    if (!musicDownloaded(track)) {setDownloadedMusic(current => ({...current,[id]:false})); Alert.alert(appLanguage==='hi'?'गीत उपलब्ध नहीं है':'Track unavailable',appLanguage==='hi'?'कृपया इसे फिर से डाउनलोड करें।':'Please download it again.'); return;}
+    if (!musicDownloaded(track)) {setDownloadedMusic(current => ({...current,[id]:false})); Alert.alert(t("Track unavailable"),t("Please download it again.")); return;}
     const next=toggleShuffleExclusion(musicExcluded,id,musicQueue);
-    if (!next) {Alert.alert(appLanguage==='hi'?'एक गीत चुनें':'Keep one track',appLanguage==='hi'?'कम से कम एक गीत चुनें।':'Choose at least one track.'); return;}
+    if (!next) {Alert.alert(t("Keep one track"),t("Choose at least one track.")); return;}
     saveMusicExcluded(next);
     if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setRetryRevision(value => value + 1); selectCurrentMusic(first);}}
-  }, [appLanguage, musicExcluded, musicQueue, saveMusicExcluded, currentMusic, selectCurrentMusic]);
+  }, [musicExcluded, musicQueue, saveMusicExcluded, currentMusic, selectCurrentMusic, t]);
   const reorderMusicTo=useCallback((id:string,target:string) => {
     if (id===target) return;
     const next=moveAvailableMusic(musicOrder,musicQueue,id,target); saveMusicOrder(next);
     const title=MUSIC_TRACKS.find(track => track.id===id)?.title ?? id;
-    AccessibilityInfo.announceForAccessibility(`${title}: ${appLanguage==='hi'?'क्रम':'position'} ${next.filter(item => musicQueue.includes(item)).indexOf(id)+1} / ${musicQueue.length}`);
-  },[musicOrder,musicQueue,appLanguage,saveMusicOrder]);
+    AccessibilityInfo.announceForAccessibility(`${title}: ${t("position")} ${next.filter(item => musicQueue.includes(item)).indexOf(id)+1} / ${musicQueue.length}`);
+  },[musicOrder,musicQueue,saveMusicOrder,t]);
   const reorderMusic=useCallback((id:string, direction:-1|1) => {
     const index=musicQueue.indexOf(id); const target=musicQueue[index+direction];
     if (target) reorderMusicTo(id,target);

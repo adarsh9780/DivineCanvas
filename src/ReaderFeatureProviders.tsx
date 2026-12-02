@@ -18,7 +18,7 @@ export const {Provider:ReaderSettingsIOProvider, useStateSlice:useReaderSettings
 }>('Reader settings IO');
 
 export function ReaderFeatureProviders({children}: PropsWithChildren) {
-  const {t, appLanguage} = useAppLanguage();
+  const {t} = useAppLanguage();
   const [tabStore] = useState(createTabStore);
   const setColorTheme = useCallback((colorTheme:ColorTheme) => {
     const current = tabStore.getSnapshot();
@@ -32,14 +32,14 @@ export function ReaderFeatureProviders({children}: PropsWithChildren) {
   const savePreference = useCallback((key:string, value:string) => {
     enqueuePreference(() => saveAppSetting(key, value));
   }, [enqueuePreference]);
-  const appearance = useReadingAppearance({setColorTheme, enqueuePreference, savePreference, appLanguage, t});
+  const appearance = useReadingAppearance({setColorTheme, enqueuePreference, savePreference, t});
   const annotations = useAnnotations(t);
   const playback = usePlaybackPreferences(savePreference);
   const navigation = useProfileNavigation();
   const pathname = usePathname();
   const music = useMusicLibrary({
     previewScope:`${pathname}:${navigation.isWideIPad ? navigation.stackKey : ''}`,
-    preferences:playback, appLanguage, t,
+    preferences:playback, t,
   });
 
   return (
