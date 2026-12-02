@@ -855,7 +855,7 @@ export default function ReaderProvider({
     catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
   }
   async function installDictionaryFromSettings() {
-    if (dictionaryDownload !== null || dictionaryInstalled) return;
+    if (!englishDictionary || dictionaryDownload !== null || (dictionaryInstalled && !englishDictionary.canUpgrade())) return;
     try { await installEnglishDictionary(); }
     catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
   }
