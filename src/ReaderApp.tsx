@@ -68,6 +68,7 @@ import { ReaderPassageText } from './ReaderPassageText';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookText } from './useBookText';
 import { useBookCatalog } from './useBookCatalog';
+import { createBookTransfers } from './bookTransfers';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
@@ -320,11 +321,14 @@ export default function ReaderProvider({
   const pendingLikes = useRef(new Set<string>());
   const [index, setIndex] = useState(0);
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
-  const bookTransfer = useRef<AbortController | null>(null);
-  const [bookDownload, setBookDownload] = useState<{id:string; progress:number} | null>(null);
   const {openText, closeText, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
     useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
       savedVisible:screen==='saved', saved, notes});
+  const bookTransfers = useMemo(() => createBookTransfers(bookRepository, {
+    close:closeText,
+    changed(id) {setInstalledEditions(bookRepository.installedEditions()); clearText(id);},
+  }), [bookRepository,closeText,clearText,setInstalledEditions]);
+  const bookDownload = useSyncExternalStore(bookTransfers.subscribe,bookTransfers.getSnapshot,bookTransfers.getSnapshot);
   const textReady = !!currentText;
   useEffect(() => {
     if (!walkthroughVisible || walkthroughSeen || screen !== 'read' || pathname !== '/reader' || !textReady) return;
@@ -1063,24 +1067,16 @@ export default function ReaderProvider({
     savePreference('active-book', book.id);
   }
   async function installBook(book:Book, startReading = false, edition = availableEdition(book.id)) {
-    if (!edition || bookTransfer.current) return;
+    if (!edition || bookTransfers.busy()) return;
     const compatibleBook = catalogBook(edition);
     if (!compatibleBook) return;
-    const controller = new AbortController();
-    bookTransfer.current = controller;
-    setBookDownload({id:book.id, progress:0});
     try {
-      await closeText(book.id);
-      await bookRepository.install(compatibleBook, edition, progress => setBookDownload({id:book.id, progress}), controller.signal);
-      setInstalledEditions(bookRepository.installedEditions());
-      clearText(book.id);
-      if (startReading) openBook(compatibleBook, true, true);
+      const installed = await bookTransfers.install(compatibleBook, edition);
+      if (installed && startReading) openBook(compatibleBook, true, true);
     } catch (error) {
-      if (!controller.signal.aborted) {
-        console.warn('Could not install book edition', error);
-        Alert.alert(t("Download failed"), appLanguage === 'hi' ? 'किताब इंस्टॉल नहीं हो सकी। कृपया फिर प्रयास करें।' : 'The book could not be installed. Please try again.');
-      }
-    } finally { bookTransfer.current = null; setBookDownload(null); }
+      console.warn('Could not install book edition', error);
+      Alert.alert(t("Download failed"), appLanguage === 'hi' ? 'किताब इंस्टॉल नहीं हो सकी। कृपया फिर प्रयास करें।' : 'The book could not be installed. Please try again.');
+    }
   }
   function showBookUpdate(book:Book, edition:BookEdition) {
     const title = installedBooks[book.id] ? (appLanguage === 'hi' ? `${t(book.title)} का नया संस्करण` : `Update ${t(book.title)}`) : t(book.title);
@@ -1091,18 +1087,14 @@ export default function ReaderProvider({
     ]);
   }
   function confirmRemoveBook(book:Book) {
-    if (bookTransfer.current || !installedBooks[book.id]) return;
+    if (bookTransfers.busy() || !installedBooks[book.id]) return;
     const size=freedStorage(installedBooks[book.id].bytes);
     const impact=appLanguage==='hi'?'फिर डाउनलोड करने तक यह किताब ऑफ़लाइन उपलब्ध नहीं होगी। पढ़ने की स्थिति, सहेजे गए अंश और नोट्स इस डिवाइस पर रहेंगे।':'This book will be unavailable offline until you download it again. Your reading progress, saved passages, and notes will stay on this device.';
     Alert.alert(t("Remove download?"), `${t(book.title)} · ${size}\n\n${impact}`, [
       {text:t("Cancel"),style:'cancel'},
       {text:t("Remove download"),style:'destructive',onPress:() => { void (async () => {
-        if (bookTransfer.current) return;
         try {
-          await closeText(book.id);
-          bookRepository.remove(book.id);
-          setInstalledEditions(bookRepository.installedEditions());
-          clearText(book.id);
+          await bookTransfers.remove(book.id);
         } catch {Alert.alert(t("Could not remove download"), t("Please try again."));}
       })();}},
     ]);
@@ -1463,7 +1455,7 @@ export default function ReaderProvider({
     checkBookCatalog, lastByBook, installedBooks, availableEdition,
     isBundledEdition: edition => bookRepository.isBundledEdition(edition),
     bookDownload, openBook, openBookInfo, showBookUpdate, installBook,
-    cancelDownload: () => bookTransfer.current?.abort(),
+    cancelDownload:bookTransfers.cancel,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
     .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)
