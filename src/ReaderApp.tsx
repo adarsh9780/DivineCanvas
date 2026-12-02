@@ -17,9 +17,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Directory, File, Paths } from 'expo-file-system';
 import { gitaImages } from './bookBackgrounds';
-import { Column, Host, ListItem } from '@expo/ui';
-import { accessibilityValue as swiftAccessibilityValue, padding as swiftPadding } from '@expo/ui/swift-ui/modifiers';
-import { semantics as composeSemantics } from '@expo/ui/jetpack-compose/modifiers';
 import { SymbolView } from 'expo-symbols';
 import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experimental';
 import { PRASHNAVALI_WALKTHROUGH_KEY, READER_WALKTHROUGH_KEY, readerWalkthroughSeen } from './readerWalkthrough';
@@ -35,7 +32,7 @@ import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
 import { useReadingPositionSync } from './useReadingPositionSync';
 import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
-import { AccountSettings } from './AccountSettings';
+import { ProfileAccountPanel, ProfileLanguagePanel, ProfileWalkthroughPanel } from './ProfilePanels';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
@@ -117,7 +114,7 @@ export default function ReaderProvider({
   children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession, createProgressStore = sqliteReadingProgress,
 }: {children: React.ReactNode; bookRepository?: BookRepository; dictionaryRepository?: DictionaryRepository; createVoiceSession?: () => ModelSession; createProgressStore?: (database: SQLite.SQLiteDatabase) => ReadingProgressStore}) {
   const englishDictionary = dictionaryRepository.forPair('en', 'en');
-  const {appLanguage, setAppLanguage, t} = useAppLanguage();
+  const {appLanguage, t} = useAppLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const isBooksActive = pathname==='/' || pathname==='/reader';
@@ -1180,20 +1177,14 @@ export default function ReaderProvider({
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
         </View>}
         {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={<MusicControl color={colors.ink}/>}/>}
-        {settingsPage === 'account' ? <ScrollView {...settingsScrollProps('account')} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined} onSaved={() => {
+        {settingsPage === 'account' ? <ProfileAccountPanel colors={colors} scrollProps={settingsScrollProps('account')}
+          onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined}
+          onSaved={() => {
             if (isWideIPad) setSplitSettingsStack(['menu']);
             if (pathname !== '/settings') router.dismissTo('/settings');
-          }}/>}
-        </ScrollView> : settingsPage === 'menu' ? <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
-          scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/> : settingsPage === 'walkthroughs' ? <ScrollView {...settingsScrollProps('walkthroughs')} contentContainerStyle={styles.settingsList}>
-          <Text style={styles.imageHelp}>{appLanguage==='hi'?'किसी परिचय को रीसेट करें ताकि वह अगली बार संबंधित अनुभाग खोलने पर दिखाई दे।':'Reset a guide to see it the next time you open its section.'}</Text>
-          <Pressable accessibilityRole="button" accessibilityState={{disabled:walkthroughSaving}} disabled={walkthroughSaving} onPress={() => void resetWalkthrough('reader')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पढ़ने का परिचय रीसेट करें':'Reset reading walkthrough'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पूरी स्क्रीन पर पढ़ने के लिए पिंच करना सीखें।':'Learn the full-screen reading gestures.'}</Text></View><Text style={styles.settingsChevron}>↻</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{disabled:walkthroughSaving}} disabled={walkthroughSaving} onPress={() => void resetWalkthrough('prashnavali')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'प्रश्नावली का परिचय रीसेट करें':'Reset Prashnavali walkthrough'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'प्रश्नावली का उपयोग करना सीखें।':'Learn how to use the Prashnavali board.'}</Text></View><Text style={styles.settingsChevron}>↻</Text></Pressable>
-        </ScrollView> : settingsPage === 'language' ? <ScrollView {...settingsScrollProps('language')} contentContainerStyle={styles.settingsList}>
-          <Text style={styles.imageHelp}>{t("Choose the language used in menus and settings.")} {appLanguage === 'hi' ? 'पुस्तक के पाठ की भाषा अलग से चुनी जाती है।' : t("The reading language is chosen separately.")}</Text>
-          <Host colorScheme={colors.dark ? 'dark' : 'light'} seedColor={colors.accent} matchContents={{vertical:true}} style={{width:'100%',marginTop:8}}><Column spacing={0} style={{width:'100%'}}>{([['en',t("English")],['hi','हिंदी']] as const).map(([value,label]) => <ListItem key={value} onPress={() => void setAppLanguage(value)} trailing={appLanguage===value ? '✓' : undefined} colors={{containerColor:colors.paper,contentColor:colors.ink,trailingContentColor:colors.accent}} modifiers={Platform.OS==='ios' ? [swiftPadding({vertical:16}),swiftAccessibilityValue(appLanguage===value ? (appLanguage==='hi'?'चयनित':'Selected') : '')] : Platform.OS==='android' ? [composeSemantics({contentDescription:`${label}${appLanguage===value ? (appLanguage==='hi'?', चयनित':', selected') : ''}`})] : undefined}>{label}</ListItem>)}</Column></Host>
-        </ScrollView> : settingsPage === 'privacy' ? <ProfilePrivacy colors={colors} scrollProps={settingsScrollProps('privacy')}/> :
+          }}/> : settingsPage === 'menu' ? <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
+          scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/> : settingsPage === 'walkthroughs' ? <ProfileWalkthroughPanel colors={colors} scrollProps={settingsScrollProps('walkthroughs')}
+          walkthroughSaving={walkthroughSaving} resetWalkthrough={resetWalkthrough}/> : settingsPage === 'language' ? <ProfileLanguagePanel colors={colors} scrollProps={settingsScrollProps('language')}/> : settingsPage === 'privacy' ? <ProfilePrivacy colors={colors} scrollProps={settingsScrollProps('privacy')}/> :
           settingsPage === 'credits' ? <ProfileCredits colors={colors} scrollProps={settingsScrollProps('credits')}/> : settingsPage === 'dictionary' ? <ScrollView {...settingsScrollProps('dictionary')} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
