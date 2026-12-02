@@ -2,7 +2,6 @@ import { createContext, type Dispatch, type RefObject, type SetStateAction } fro
 import type { Filters } from 'react-native-svg/filter-image';
 import type { AccountSession } from './accountSession';
 import type { Book } from './book';
-import type { BookEdition } from './bookCatalog';
 import type { ChapterImageOverrides } from './chapterBackgrounds';
 import type { MusicTrack } from './musicLibrary';
 import type { SettingsPage } from './profileNavigation';
@@ -29,10 +28,7 @@ export type ProfileState = {
     resetWalkthrough: (kind: "reader" | "prashnavali") => Promise<void>;
   };
   "dictionary": {
-    dictionaryDownload: number | null;
     freedStorage: (bytes:number)=>string;
-    dictionaryInstalled: boolean;
-    englishDictionary: import("./dictionaryRepository").OfflineDictionary | undefined;
     installDictionaryFromSettings: ()=>Promise<void>;
   };
   "downloads": {
@@ -40,14 +36,9 @@ export type ProfileState = {
     voiceSelections: VoiceSelections;
     removeModel: (model:VoiceModel)=>Promise<void>;
     voiceDownload: number | null;
-    books: Book[];
-    installedBooks: Record<string,BookEdition>;
     confirmRemoveBook: (book:Book)=>void;
     downloadedMusic: Record<string,boolean>;
     deleteMusic: (track:MusicTrack)=>void;
-    dictionaryDownload: number | null;
-    dictionaryInstalled: boolean;
-    englishDictionary: import("./dictionaryRepository").OfflineDictionary | undefined;
     freedStorage: (bytes:number)=>string;
     confirmRemoveDictionary: ()=>void;
     speechCacheBytes: number;

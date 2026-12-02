@@ -1,7 +1,6 @@
-import { downloadProgressLabel } from './downloadProgress';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, LayoutAnimation, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccessibilityInfo, ActivityIndicator, Alert, AppState, LayoutAnimation, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
 import { useAudioPlaylist } from 'expo-audio';
@@ -20,17 +19,16 @@ import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experiment
 import { PRASHNAVALI_WALKTHROUGH_KEY, READER_WALKTHROUGH_KEY, readerWalkthroughSeen } from './readerWalkthrough';
 import { chapterBackground, chapterImageKey, parseChapterImageOverrides, parseBookImageSeeds, shuffledBookSeed, clearBookImageOverrides, type BookImageSeeds, type ChapterImageOverrides } from './chapterBackgrounds';
 import Svg, { Path } from 'react-native-svg';
-import { FilterImage } from 'react-native-svg/filter-image';
 import type { Filters } from 'react-native-svg/filter-image';
-import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
 import { createTabStore, TabStateContext } from './TabState';
-import { ReaderSectionsContext } from './ReaderSections';
+import { BookInformationContext, BookLibraryContext, BookTransfersContext, ChapterNavigationContext, NoteEditorContext, SavedPassagesContext, type BookLibraryActions } from './BookRouteState';
+import { ReaderSceneContext, type ReaderSceneState } from './ReaderScene';
+import { VoiceDownloadNoticeContext } from './BooksSurface';
 import { sharePassageImage } from './shareImage';
 import { useReadingPositionSync } from './useReadingPositionSync';
 import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
-import { TranslationReportSheet } from './TranslationReportSheet';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
@@ -39,7 +37,8 @@ import { MusicControlContext } from './MusicControl';
 import type { ModelSession } from './speech/modelSession';
 import { useVoiceModels } from './speech/useVoiceModels';
 import { useNarrationOwner, useNarrationQueue } from './useNarrationQueue';
-import { useDictionaryLookup } from './useDictionaryLookup';
+import { createDictionaryLookup } from './dictionaryLookup';
+import { DictionaryContext, useDictionaryState } from './DictionaryState';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
@@ -47,14 +46,12 @@ import { selectedLookupWord } from './lookupGesture';
 import { useReaderInteractions } from './useReaderInteractions';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
-import type { BooksScreenProps } from './BooksScreen';
 import { ReaderHeaderContext, type ReaderHeaderState } from './ReaderHeader';
-import { ReaderWalkthroughSheet } from './ReaderWalkthroughSheet';
 import { ReaderViewportContext, type ReaderViewportState, type ScrollToPassage } from './ReaderViewport';
 import { ReaderPassageText } from './ReaderPassageText';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookText } from './useBookText';
-import { useBookCatalog } from './useBookCatalog';
+import { BookCatalogContext, useBookCatalog, useBookCatalogState } from './useBookCatalog';
 import { createBookTransfers } from './bookTransfers';
 import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository } from './bookRepository';
@@ -81,27 +78,6 @@ function ReaderBottomArea({children, paddingBottom}: React.PropsWithChildren<{pa
   if (Platform.OS === 'android') return <View style={{flex:0,paddingBottom}}>{children}</View>;
   return <TabSafeAreaView edges={{bottom:true}} style={{flex:0,paddingBottom}}>{children}</TabSafeAreaView>;
 }
-
-function AutoScrollCountdown({seconds, active, finished, colors}: {seconds: number; active: boolean; finished: boolean; colors: Palette}) {
-  const {t} = useAppLanguage();
-  const [remaining, setRemaining] = useState(seconds);
-  const [progress] = useState(() => new Animated.Value(1));
-
-  useEffect(() => {
-    if (!active) return;
-    const startedAt = Date.now();
-    const animation = Animated.timing(progress, {toValue:0, duration:seconds * 1000, easing:Easing.linear, useNativeDriver:true});
-    animation.start();
-    const clock = setInterval(() => setRemaining(Math.max(0, Math.ceil(seconds - (Date.now() - startedAt) / 1000))), 200);
-    return () => { clearInterval(clock); animation.stop(); progress.setValue(1); };
-  }, [active, progress, seconds]);
-
-  return <View accessibilityRole="timer" accessibilityLabel={finished ? t("Auto-scroll finished") : active ? (t('Next passage in') + ` ${remaining} ` + t('seconds')) : t("Auto-scroll paused")} style={{minWidth:68,alignItems:'center',gap:5}}>
-    <Text style={{fontSize:13,fontWeight:'600',color:colors.muted,fontVariant:['tabular-nums']}}>{finished ? t("Finished") : active ? `${remaining}${t('s')}` : t("Paused")}</Text>
-    <View style={{height:2,width:48,borderRadius:1,backgroundColor:colors.line,overflow:'hidden'}}><Animated.View style={{height:2,width:48,backgroundColor:colors.accent,transform:[{scaleX:active ? progress : 1}]}}/></View>
-  </View>;
-}
-
 
 export default function ReaderProvider({
   children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession, createProgressStore = sqliteReadingProgress,
@@ -179,8 +155,9 @@ export default function ReaderProvider({
   const styles = useMemo(() => createStyles(colors), [colors]);
   const bookImages = useMemo(() => [...gitaImages, ...uploadedImages.map(image => ({id:image.id, source:{uri:new File(Paths.document, 'book-backgrounds', image.filename).uri}, thumbnail:{uri:new File(Paths.document, 'book-backgrounds', image.thumbFilename ?? image.filename).uri}}))], [uploadedImages]);
   const [screen, setScreen] = useState<Screen>('books');
-  const {books, installedBooks, availableEdition, checkingBooks, bookCheckStatus, checkBookCatalog, setInstalledEditions} =
-    useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
+  const bookCatalog = useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
+  const {books, installedBooks} = useBookCatalogState(bookCatalog, state => state.library);
+  const {availableEdition, refreshInstalled} = bookCatalog;
   const startupBooks = useRef(books);
 
   const [immersive, setImmersive] = useState(false);
@@ -190,6 +167,9 @@ export default function ReaderProvider({
   const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
   const savedFromReaderMenu = useRef(false);
   const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setScreen, setImmersive, setReaderMenuOpen]);
+  const activateBooks = useCallback(() => activateBookScreen('books'), [activateBookScreen]);
+  const activateReader = useCallback(() => activateBookScreen('read'), [activateBookScreen]);
+  const activateSaved = useCallback(() => activateBookScreen('saved'), [activateBookScreen]);
   const session = useBooksSession();
   const reading = useSyncExternalStore(session.subscribe,session.getSnapshot,session.getSnapshot);
   const {bookId:activeBookId,language} = reading;
@@ -230,9 +210,15 @@ export default function ReaderProvider({
   const {session:narrationQueue,attach:attachNarration,detach:detachNarration} = useNarrationOwner();
   const [voiceSettings, setVoiceSettings] = useState<string>();
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
-  const {dictionaryWord, dictionaryLanguage, dictionaryStatus, dictionaryError, meanings,
-    dictionaryInstalled, dictionaryDownload, clearDictionary, showWord, installEnglishDictionary, removeEnglishDictionary} =
-    useDictionaryLookup(dictionaryRepository, appLanguage, () => router.push('/dictionary-sheet'));
+  const dictionary = useMemo(() => createDictionaryLookup(dictionaryRepository, Platform.OS !== 'web'), [dictionaryRepository]);
+  const dictionaryOpen = useDictionaryState(dictionary, state => state.lookup !== null);
+  const dictionaryInstalled = useDictionaryState(dictionary, state => state.installed);
+  function showWord(word: string, lang: 'en' | 'hi' | 'sa') {
+    const open = dictionary.getSnapshot().lookup !== null;
+    const result = dictionary.show(word, lang);
+    if (!open) router.push('/dictionary-sheet');
+    return result;
+  }
   const [narrating, setNarrating] = useState(false);
   const [narrationError,setNarrationError] = useState(false);
   const [speechCacheBytes,setSpeechCacheBytes] = useState(0);
@@ -289,9 +275,9 @@ export default function ReaderProvider({
       savedVisible:screen==='saved', saved, notes});
   const bookTransfers = useMemo(() => createBookTransfers(bookRepository, {
     duringChange,
-    changed(id) {setInstalledEditions(bookRepository.installedEditions()); clearText(id);},
-  }), [bookRepository,duringChange,clearText,setInstalledEditions]);
-  const bookDownload = useSyncExternalStore(bookTransfers.subscribe,bookTransfers.getSnapshot,bookTransfers.getSnapshot);
+    changed(id) {refreshInstalled(); clearText(id);},
+  }), [bookRepository,duringChange,clearText,refreshInstalled]);
+  const clearBookInfo = useCallback(() => setBookInfo(null), []);
   const textReady = !!currentText;
   useEffect(() => {
     if (!walkthroughVisible || walkthroughSeen || screen !== 'read' || pathname !== '/reader' || !textReady) return;
@@ -305,7 +291,7 @@ export default function ReaderProvider({
   const [editing, setEditing] = useState<string | null>(null);
   const {pinching, selectedWord, clearSelection, resetWordTap, protectSelection, selectPassageWord,
     copySelection, cancelPendingLanguageTap, suppressPassageTap, passageTouches, surfaceTouches} = useReaderInteractions({
-    enabled:screen==='read' && isBooksActive && !readerMenuOpen && dictionaryWord===null,
+    enabled:screen==='read' && isBooksActive && !readerMenuOpen && !dictionaryOpen,
     languageTapEnabled:!webAudioMenuOpen,
     bookId:activeBookId, position:index, language, t, showWord, changeImmersive,
     switchReadingLanguage:() => switchReadingLanguage(),
@@ -706,16 +692,16 @@ export default function ReaderProvider({
     ]);
   }
   async function deleteDictionary() {
-    try {await removeEnglishDictionary();}
+    try {await dictionary.removeEnglish();}
     catch (error) {Alert.alert(t("Could not remove dictionary"), error instanceof Error ? error.message : t("Please try again."));}
   }
   async function installDictionaryFromSettings() {
-    if (!englishDictionary || dictionaryDownload !== null || (dictionaryInstalled && !englishDictionary.canUpgrade())) return;
-    try { await installEnglishDictionary(); }
+    if (!englishDictionary || dictionary.getSnapshot().progress !== null || (dictionaryInstalled && !englishDictionary.canUpgrade())) return;
+    try { await dictionary.installEnglish(); }
     catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
   }
   const narrationAllowed = ready && readingOpen && readingAudioAllowed && !walkthroughVisible &&
-    editing === null && dictionaryWord === null && sharingId === null;
+    editing === null && !dictionaryOpen && sharingId === null;
   useEffect(() => {
     if (!ready || !readingOpen || !readAloud || !runtimeAvailable || voiceInstalled || voiceDownload!==null || !currentPassage) return;
     const timer=setTimeout(()=>{stopReadAloud();requestVoice(currentPassage);},0);
@@ -842,7 +828,7 @@ export default function ReaderProvider({
   const autoScrollFinished = index >= passages.length - 1 && !continuationPending;
   const autoScrollRunning = !walkthroughVisible && ready && autoScrollEnabled && !readAloud && appActive &&
     screen === 'read' && isBooksActive && !readerMenuOpen && reportTarget === null && editing === null &&
-    dictionaryWord === null && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
+    !dictionaryOpen && sharingId === null && selectedWord === null && !narrating && !touchingReader && !autoScrollFinished;
   useReaderAutoScroll({
     enabled:autoScrollRunning && textReady, seconds:autoScrollSeconds, position:index,
     interactionCount, advanceContinuation, advancePassage,
@@ -866,7 +852,7 @@ export default function ReaderProvider({
     return () => cancelAnimationFrame(frame);
   },[isBooksActive,index]);
   function openBook(book: Book, justDownloaded = false, startReading = false) {
-    if (!justDownloaded && bookDownload?.id === book.id) return;
+    if (!justDownloaded && bookTransfers.getSnapshot()?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
     const {position:next,language:targetLanguage} = session.openBook(book,lastByBook[book.id]);
@@ -980,8 +966,8 @@ export default function ReaderProvider({
     "account":{updateProfile,readingSyncEnabled,setReadingSync,onSaved:profileNavigation.afterSave},
     menu:{openSettingsPage},
     "walkthroughs":{walkthroughSaving,resetWalkthrough},
-    "dictionary":{dictionaryDownload,freedStorage,dictionaryInstalled,englishDictionary,installDictionaryFromSettings},
-    "downloads":{runtimeAvailable,voiceSelections,removeModel,voiceDownload,books,installedBooks,confirmRemoveBook,downloadedMusic,deleteMusic,dictionaryDownload,dictionaryInstalled,englishDictionary,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes},
+    "dictionary":{freedStorage,installDictionaryFromSettings},
+    "downloads":{runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes},
     "playback":{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision},
     "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
     "chapter-select":{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter},
@@ -1014,6 +1000,15 @@ export default function ReaderProvider({
   const narrationUnavailable=!windowRows[index];
   const narrationLoading=readAloud && narrationPreparing;
   const narrationActionLabel=narrationError ? (appLanguage==='hi'?'पठन में त्रुटि। फिर प्रयास करें':'Read-aloud error. Tap to retry') : narrationLoading ? (appLanguage==='hi'?'पठन तैयार हो रहा है। रद्द करने के लिए छुएँ':'Preparing read-aloud. Tap to cancel') : readAloud ? t("Pause read aloud") : t("Play read aloud");
+  const bookActions: ReaderHeaderState['bookActions'] = [
+            {id:'like',title:Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse'),state:Object.hasOwn(saved,currentPassage.id)?'on':'off'},
+            {id:'note',title:notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')},
+            ...(translationReportsEnabled && currentText?.[language] ? [{ id:'report', title:appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue' }] : []),
+            {id:'saved',title:t("Saved verses and notes")},
+            {id:'images',title:appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'},
+            {id:'shuffle',title:appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'},
+            {id:'settings',title:profileTitle},
+          ];
   const headerState: ReaderHeaderState = {
     compact:compactReaderControls, title:t(activeBook.title), language, menuOpen:readerMenuOpen,
     narrationLabel:narrationActionLabel, narrationError, narrationLoading, narrationUnavailable, readAloud,
@@ -1032,15 +1027,7 @@ export default function ReaderProvider({
       if (id === 'music') toggleReadingMusic();
       else if (id === 'narration') toggleReaderNarration();
     },
-    bookActions:[
-            {id:'like',title:Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse'),state:Object.hasOwn(saved,currentPassage.id)?'on':'off'},
-            {id:'note',title:notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')},
-            ...(translationReportsEnabled && currentText?.[language] ? [{ id:'report', title:appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue' }] : []),
-            {id:'saved',title:t("Saved verses and notes")},
-            {id:'images',title:appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'},
-            {id:'shuffle',title:appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'},
-            {id:'settings',title:profileTitle},
-          ],
+    bookActions,
     onBookAction(id) {
       setReaderMenuOpen(false);
       if (id==='like') void toggle(currentPassage);
@@ -1059,34 +1046,11 @@ export default function ReaderProvider({
 
   const showSyncBanner = ready && profileLoaded && !profile && !syncBannerDismissed
     && Platform.OS !== 'web' && accountEnabled && readingSyncAvailable;
-  const syncBanner = showSyncBanner ? (
-    <View style={[syncBannerStyles.panel, {backgroundColor: colors.white, borderColor: colors.line}]}>
-      <View style={syncBannerStyles.row}>
-        <View style={syncBannerStyles.copy}>
-          <Text accessibilityRole="header" style={[syncBannerStyles.title, {color: colors.ink}]}>
-            {appLanguage === 'hi' ? 'दूसरे डिवाइस पर पढ़ना जारी रखें' : 'Pick up where you left off'}
-          </Text>
-          <Text style={[syncBannerStyles.description, {color: colors.muted}]}>
-            {appLanguage === 'hi' ? 'अपने डिवाइसों पर पढ़ने की जगह सिंक करने के लिए साइन इन करें।' : 'Sign in to sync your reading position across devices.'}
-          </Text>
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={appLanguage === 'hi' ? 'सुझाव बंद करें' : 'Dismiss sign-in suggestion'}
-          onPress={dismissSyncBanner} style={syncBannerStyles.close}>
-          <SymbolView name={{ios:'xmark', android:'close', web:'close'}} size={16} tintColor={colors.muted}/>
-        </Pressable>
-      </View>
-      <Pressable accessibilityRole="button" onPress={() => {dismissSyncBanner(); openSettingsPage('account');}} style={syncBannerStyles.action}>
-        <Text style={[syncBannerStyles.actionText, {color: colors.accent}]}>{appLanguage === 'hi' ? 'साइन इन करें' : 'Sign in'}</Text>
-      </Pressable>
-    </View>
-  ) : null;
-
-  const booksScreen: BooksScreenProps = {
-    books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks, bookCheckStatus,
-    checkBookCatalog, lastByBook, installedBooks, availableEdition,
+  const libraryActions: BookLibraryActions = {
+    activate:activateBooks, localChapter, lastByBook,
+    syncPrompt:showSyncBanner ? {dismiss:dismissSyncBanner, signIn:() => {dismissSyncBanner(); openSettingsPage('account');}} : null,
     isBundledEdition: edition => bookRepository.isBundledEdition(edition),
-    bookDownload, openBook, openBookInfo, showBookUpdate, installBook,
-    cancelDownload:bookTransfers.cancel,
+    openBook, openBookInfo, showBookUpdate, installBook,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
     .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)
@@ -1136,76 +1100,76 @@ export default function ReaderProvider({
         return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); clearSelection(); resetWordTap();} setChapterScrubbing(active);}} onPreview={position => previewChapterPosition(first+position)} onSelect={position => selectChapterPosition(first+position)}/>;
       })(),
   };
-  const renderBookScreen = (view:Screen, content?:React.ReactNode) => <SafeAreaView style={styles.root} edges={view === 'read' ? ['left','right'] : undefined}
-    {...(view === 'read' ? surfaceTouches : undefined)}>{view === screen && <StatusBar animated hidden={view === 'read' && immersive} style={colors.dark ? "light" : "dark"} />}
-    {!(view === 'read' && immersive) && voiceDownload !== null && <View accessibilityRole="progressbar" accessibilityLabel={t("Downloading reading voice")} accessibilityValue={{min:0,max:100,now:Math.round(voiceDownload*100)}} style={styles.downloadBanner}><ActivityIndicator color={colors.accent}/><Text style={styles.downloadBannerText}>{downloadProgressLabel(voiceDownload,appLanguage==='hi')}</Text><Pressable accessibilityRole="button" onPress={cancelVoiceDownload}><Text style={styles.downloadCancel}>{t("Cancel")}</Text></Pressable></View>}
-    {!(view === 'read' && immersive) && dictionaryDownload !== null && dictionaryWord === null && <View accessibilityRole="progressbar" accessibilityLabel={t("Downloading English dictionary")} accessibilityValue={{min:0,max:100,now:Math.round(dictionaryDownload*100)}} style={styles.downloadBanner}><ActivityIndicator color={colors.accent}/><Text style={styles.downloadBannerText}>{t("Downloading dictionary ·")} {Math.round(dictionaryDownload*100)}%</Text></View>}
-    <>
-    {view === 'read' ? <>{!immersive && <>
-      {!readAloud && autoScrollEnabled && <View style={styles.playbackStatus}><AutoScrollCountdown key={`${index}-${interactionCount}-${autoScrollSeconds}-${autoScrollRunning}`} seconds={autoScrollSeconds} active={autoScrollRunning} finished={autoScrollFinished} colors={colors}/></View>}
-    </>}</> : null}
-    <View ref={view === 'read' ? readerView : undefined} collapsable={false} style={styles.main} onLayout={e => {if (view === 'read') setReaderHeight(e.nativeEvent.layout.height);}}>
-      {view === 'read' && useBookImages && activeImages.length > 0 && <View pointerEvents="none" style={styles.fixedBackground}>
-        <Image source={currentBackground?.source} style={styles.backgroundImage} resizeMode="cover" />
-        {imageFilters.length > 0 && <FilterImage key={`${width}-${readerHeight}`} source={currentBackground?.source} style={styles.filteredBackgroundImage} resizeMode="cover" filters={imageFilters}/>}
-        <View style={styles.backgroundScrim}/>
-      </View>}
-      {content}
-    </View>
-    </>
-    <ReaderWalkthroughSheet colors={colors}
-      visible={view === 'read' && view === screen && pathname === '/reader' && walkthroughVisible && walkthroughSheetOpen}
-      walkthroughStep={walkthroughStep} walkthroughSaving={walkthroughSaving}
-      onStepChange={setWalkthroughStep} finishWalkthrough={finishWalkthrough}
-      onDismiss={() => {if (pathname === '/reader' && view === screen) void finishWalkthrough();}}/>
-    {view==='read' && isBooksActive && !readerMenuOpen && !!shuffleMessage && <View pointerEvents="none" style={{position:'absolute',top:insets.top+70,alignSelf:'center',maxWidth:'85%',paddingVertical:10,paddingHorizontal:16,borderRadius:22,backgroundColor:colors.white,borderWidth:1,borderColor:colors.line,shadowColor:'#000',shadowOpacity:0.14,shadowRadius:8,shadowOffset:{width:0,height:3},elevation:5}}><Text accessibilityLiveRegion="polite" style={{color:colors.ink,fontSize:14,textAlign:'center'}}>{shuffleMessage}</Text></View>}
-    {Platform.OS==='web' && webAudioMenuOpen && <View style={styles.readerMenuOverlay}>
-      <Pressable accessibilityRole="button" accessibilityLabel={appLanguage==='hi'?'बंद करें':'Close controls'} onPress={() => setWebAudioMenuOpen(false)} style={styles.readerMenuBackdrop}/>
-      <View style={styles.sheet}>
-        <Pressable accessibilityRole="button" disabled={!ready} onPress={() => {setWebAudioMenuOpen(false); toggleReadingMusic();}} style={styles.settingsListRow}><Text style={styles.readerMenuItem}>{musicActionLabel}</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={narrationUnavailable} onPress={() => {setWebAudioMenuOpen(false); toggleReaderNarration();}} style={styles.settingsListRow}><Text style={styles.readerMenuItem}>{narrationActionLabel}</Text></Pressable>
-      </View>
-    </View>}
-    {view === 'read' && isBooksActive && reportTarget && <TranslationReportSheet
-      reference={reportTarget.reference}
-      colors={colors}
-      hindi={appLanguage === 'hi'}
-      onClose={() => setReportTarget(null)}
-      onSend={sendTranslationReport}
-    />}
-    {Platform.OS==='web' && readerMenuOpen && <View style={styles.readerMenuOverlay}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t("Close book menu")} onPress={() => setReaderMenuOpen(false)} style={styles.readerMenuBackdrop}/>
-      <View style={styles.sheet}>
-        <Text accessibilityRole="header" style={styles.readerMenuTitle}>{t(activeBook.title)}</Text>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); void toggle(currentPassage);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{Object.hasOwn(saved,currentPassage.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike this verse') : (appLanguage==='hi'?'पसंद करें':'Like this verse')}</Text></Pressable>
-        {translationReportsEnabled && currentText?.[language] && <Pressable accessibilityRole="button" onPress={() => { setReaderMenuOpen(false); openTranslationReport(); }} style={styles.settingsListRow}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अनुवाद की समस्या बताएं':'Report a translation issue'}</Text></Pressable>}
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); openNote(currentPassage.id);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{notes[currentPassage.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')}</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); savedFromReaderMenu.current=true; setScreen('saved'); router.push('/saved');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{t("Saved verses and notes")}</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => openChapterImages(null)} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); shuffleChapterImages(activeBook,passages.at(index)?.chapter);}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{appLanguage==='hi'?'चित्रों को फिर से बदलें':'Shuffle images'}</Text><Text style={styles.settingsChevron}>↻</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => {setReaderMenuOpen(false); router.navigate('/settings');}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><Text style={styles.readerMenuItem}>{profileTitle}</Text></Pressable>
-      </View>
-    </View>}
-  </SafeAreaView>;
-  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ProfileStateContext.Provider value={profileState}><ReaderViewportContext.Provider value={viewport}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},colorTheme,
-      bookInformation:{bookInfo,busy:bookDownload!==null,
-        removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
-        onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);}},
-      dictionaryResult:{dictionaryWord,dictionaryLanguage,dictionaryStatus,dictionaryError,dictionaryDownload,meanings,
-        downloadLabel:freedStorage(englishDictionary?.downloadBytes ?? 0),
-        onDownload:() => {if (dictionaryWord) void showWord(dictionaryWord,dictionaryLanguage,true);}},
-      clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}}>{children}
-  </ReaderSectionsContext.Provider></ReaderViewportContext.Provider></ProfileStateContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
+  const readerScene: ReaderSceneState = {
+    activate:activateReader, immersive, chapterScrubbing, touchHandlers:surfaceTouches,
+    attachView:readerView, onHeight:setReaderHeight,
+    background:useBookImages && activeImages.length ? currentBackground?.source : undefined,
+    imageFilters, imageKey:`${width}-${readerHeight}`,
+    countdown:!immersive && !readAloud && autoScrollEnabled ? {
+      key:`${index}-${interactionCount}-${autoScrollSeconds}-${autoScrollRunning}`,
+      seconds:autoScrollSeconds, active:autoScrollRunning, finished:autoScrollFinished,
+    } : null,
+    walkthrough:{
+      visible:readingOpen && walkthroughVisible && walkthroughSheetOpen,
+      walkthroughStep, walkthroughSaving, onStepChange:setWalkthroughStep, finishWalkthrough,
+      onDismiss:() => {if (readingOpen) void finishWalkthrough();},
+    },
+    shuffleMessage:isBooksActive && !readerMenuOpen ? shuffleMessage : '',
+    report:isBooksActive && reportTarget ? {
+      reference:reportTarget.reference, onClose:() => setReportTarget(null), onSend:sendTranslationReport,
+    } : null,
+    webAudioMenu:webAudioMenuOpen ? {
+      close:() => setWebAudioMenuOpen(false), actions:[
+        {label:musicActionLabel, disabled:!ready, run:toggleReadingMusic},
+        {label:narrationActionLabel, disabled:narrationUnavailable, run:toggleReaderNarration},
+      ],
+    } : null,
+    webBookMenu:Platform.OS === 'web' && readerMenuOpen ? {
+      title:t(activeBook.title), close:() => setReaderMenuOpen(false),
+      actions:bookActions,
+      run(id) {
+        if (id === 'saved') {
+          savedFromReaderMenu.current=true;
+          setScreen('saved');
+          router.push('/saved');
+        } else headerState.onBookAction(id);
+      },
+    } : null,
+  };
+  return (
+    <TabStateContext.Provider value={tabStore}>
+      <MusicControlContext.Provider value={musicControlState}>
+        <ReaderHeaderContext.Provider value={headerState}>
+          <ProfileStateContext.Provider value={profileState}>
+            <DictionaryContext.Provider value={dictionary}>
+              <BookCatalogContext.Provider value={bookCatalog}>
+                <BookTransfersContext.Provider value={bookTransfers}>
+                  <BookLibraryContext.Provider value={libraryActions}>
+                    <BookInformationContext.Provider value={{
+                      bookInfo, clear:clearBookInfo,
+                      onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);},
+                      removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
+                    }}>
+                      <ChapterNavigationContext.Provider value={{items:chapterItems, onSelect:selectChapter}}>
+                        <SavedPassagesContext.Provider value={{items:savedItems, onSelect:jump, activate:activateSaved}}>
+                          <NoteEditorContext.Provider value={editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}>
+                            <VoiceDownloadNoticeContext.Provider value={{progress:voiceDownload, cancel:cancelVoiceDownload}}>
+                              <ReaderSceneContext.Provider value={readerScene}>
+                                <ReaderViewportContext.Provider value={viewport}>{children}</ReaderViewportContext.Provider>
+                              </ReaderSceneContext.Provider>
+                            </VoiceDownloadNoticeContext.Provider>
+                          </NoteEditorContext.Provider>
+                        </SavedPassagesContext.Provider>
+                      </ChapterNavigationContext.Provider>
+                    </BookInformationContext.Provider>
+                  </BookLibraryContext.Provider>
+                </BookTransfersContext.Provider>
+              </BookCatalogContext.Provider>
+            </DictionaryContext.Provider>
+          </ProfileStateContext.Provider>
+        </ReaderHeaderContext.Provider>
+      </MusicControlContext.Provider>
+    </TabStateContext.Provider>
+  );
 }
-const syncBannerStyles = StyleSheet.create({
-  panel: {padding:16, paddingBottom:8, marginBottom:12, borderRadius:16, borderWidth:StyleSheet.hairlineWidth},
-  row: {flexDirection:'row', alignItems:'flex-start', gap:8},
-  copy: {flex:1, gap:4},
-  title: {fontSize:17, fontWeight:'600'},
-  description: {fontSize:14, lineHeight:21},
-  close: {width:44, height:44, marginTop:-8, marginRight:-8, alignItems:'center', justifyContent:'center'},
-  action: {alignSelf:'flex-start', minHeight:44, justifyContent:'center', paddingHorizontal:8, marginLeft:-8},
-  actionText: {fontSize:15, fontWeight:'600'},
-});
-
-const createStyles = (colors: Palette) => StyleSheet.create({root:{flex:1,backgroundColor:colors.paper},loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},downloadBanner:{minHeight:48,flexDirection:"row",alignItems:"center",paddingHorizontal:20,gap:12,backgroundColor:colors.white},downloadBannerText:{flex:1,color:colors.ink,fontSize:14},downloadCancel:{color:colors.accent,fontSize:14,fontWeight:"600"},playbackStatus:{minHeight:30,alignItems:"center",justifyContent:"center",paddingBottom:6},readerMenuOverlay:{position:"absolute",top:0,right:0,bottom:0,left:0,justifyContent:"flex-end",zIndex:10},readerMenuBackdrop:{position:"absolute",top:0,right:0,bottom:0,left:0},readerMenuTitle:{fontFamily:"serif",fontSize:22,color:colors.ink,marginBottom:8},readerMenuItem:{flex:1,fontSize:16,fontWeight:"600",color:colors.ink},profileGlyph:{width:24,height:24,transform:[{scale:0.85}]},settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},settingsMenuTitle:{fontSize:16,fontWeight:'600',color:colors.ink},settingsMenuDescription:{fontSize:14,color:colors.muted},settingsChevron:{fontSize:28,color:colors.muted},readingHeading:{fontSize:17,lineHeight:24,fontWeight:'600',color:colors.ink},main:{flex:1},fixedBackground:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden',backgroundColor:'#181818'},backgroundImage:{width:'100%',height:'100%'},filteredBackgroundImage:{position:'absolute',width:'100%',height:'100%'},backgroundScrim:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'rgba(0,0,0,0.64)'},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},sheet:{backgroundColor:colors.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:24},});
+const createStyles = (colors: Palette) => StyleSheet.create({loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},});

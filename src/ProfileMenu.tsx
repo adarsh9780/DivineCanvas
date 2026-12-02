@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewProps } from 'react-native';
-import type { SettingsPage } from './ReaderSections';
+import type { SettingsPage } from './profileNavigation';
 import type { Palette } from './readingAppearance';
 
 type Props = {

@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experimental';
 import { SectionHeader } from './SectionHeader';
-import type { SettingsPage } from './ReaderSections';
+import type { SettingsPage } from './profileNavigation';
 import type { Palette } from './readingAppearance';
 
 type ProfileIcon = 'language' | 'reading' | 'appearance' | 'playback' | 'music' | 'dictionary' |

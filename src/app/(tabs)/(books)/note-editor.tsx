@@ -1,15 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { usePreventRemove, useRouter } from 'expo-router';
-import { useReaderSections } from '../../../ReaderSections';
+import { NoteEditorContext } from '../../../BookRouteState';
+import { useTabState } from '../../../TabState';
 import { useAppLanguage } from '../../../AppLanguage';
 import { palettes } from '../../../readingAppearance';
 
 export default function NoteEditorScreen() {
-  const {noteEditor, colorTheme} = useReaderSections();
+  const noteEditor = useContext(NoteEditorContext);
   const {appLanguage, t} = useAppLanguage();
   const router = useRouter();
-  const colors = palettes[colorTheme];
+  const colors = palettes[useTabState(state => state.colorTheme)];
   const [initial] = useState(noteEditor?.initial ?? '');
   const [note, setNote] = useState(initial);
   const [saving, setSaving] = useState(false);

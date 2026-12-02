@@ -1,3 +1,5 @@
+import { useBookCatalogState, useBookCatalogStore } from './useBookCatalog';
+import { useDictionary, useDictionaryState } from './DictionaryState';
 import { useContext, type ReactNode } from 'react';
 import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,7 +26,7 @@ import { clearSpeechCache, speechCacheSize } from './speech/speechCache';
 import { chapterImageKey } from './chapterBackgrounds';
 import { backgrounds, backgroundLabels, palettes, fontSizes, type Palette } from './readingAppearance';
 import type { ProfileNavigation } from './useProfileNavigation';
-import type { SettingsPage } from './ReaderSections';
+import type { SettingsPage } from './profileNavigation';
 
 import { ProfileStateContext, type ProfileState } from './profileState';
 
@@ -155,7 +157,11 @@ function ProfileCreditsPage({presentation:{colors,settingsScrollProps}}: {presen
   return <ProfileCredits colors={colors} scrollProps={settingsScrollProps('credits')}/>;
 }
 
-function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{dictionaryDownload,freedStorage,dictionaryInstalled,englishDictionary,installDictionaryFromSettings}}: {presentation: ProfilePresentation; state: ProfileState["dictionary"]}) {
+function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{freedStorage,installDictionaryFromSettings}}: {presentation: ProfilePresentation; state: ProfileState["dictionary"]}) {
+  const dictionary = useDictionary();
+  const dictionaryDownload = useDictionaryState(dictionary, state => state.progress);
+  const dictionaryInstalled = useDictionaryState(dictionary, state => state.installed);
+  const englishDictionary = dictionary.english;
   return <ScrollView {...settingsScrollProps('dictionary')} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("English dictionary")}</Text><Text style={styles.settingsMenuDescription}>{dictionaryDownload !== null ? `${appLanguage === 'hi' ? 'डाउनलोड हो रहा है' : 'Downloading'} ${Math.round(dictionaryDownload*100)}%` : freedStorage(dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : (englishDictionary?.downloadBytes ?? 0))}</Text></View>
@@ -165,7 +171,13 @@ function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settin
         </ScrollView>;
 }
 
-function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,removeResourceButton}, state:{runtimeAvailable,voiceSelections,removeModel,voiceDownload,books,installedBooks,confirmRemoveBook,downloadedMusic,deleteMusic,dictionaryDownload,dictionaryInstalled,englishDictionary,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes}}: {presentation: ProfilePresentation; state: ProfileState["downloads"]}) {
+function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,removeResourceButton}, state:{runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes}}: {presentation: ProfilePresentation; state: ProfileState["downloads"]}) {
+  const catalog = useBookCatalogStore();
+  const {books, installedBooks} = useBookCatalogState(catalog, state => state.library);
+  const dictionary = useDictionary();
+  const dictionaryDownload = useDictionaryState(dictionary, state => state.progress);
+  const dictionaryInstalled = useDictionaryState(dictionary, state => state.installed);
+  const englishDictionary = dictionary.english;
   return <ScrollView {...settingsScrollProps('downloads')} contentContainerStyle={styles.settingsList}>
           {runtimeAvailable && <VoiceModelStorage colors={colors} selections={voiceSelections} onRemove={removeModel} storageBusy={voiceDownload!==null}/>}
           <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{appLanguage==='hi'?'किताबें':'Books'}</Text>

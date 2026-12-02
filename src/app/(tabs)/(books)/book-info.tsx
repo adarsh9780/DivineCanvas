@@ -1,12 +1,17 @@
 import { useRouter } from 'expo-router';
+import { useContext, useEffect } from 'react';
+import { BookInformationContext, useBookTransfers } from '../../../BookRouteState';
 import { palettes } from '../../../readingAppearance';
 import { BookInformation } from '../../../BookInformation';
-import React, { useEffect, useRef } from 'react';
-import { useReaderSections } from '../../../ReaderSections';
-export default function NativeSheet() {
+import { useTabState } from '../../../TabState';
+
+export default function BookInformationSheet() {
   const router = useRouter();
-  const {colorTheme,bookInformation, clearBookInfo} = useReaderSections();
-  const cleanup = useRef(clearBookInfo);
-  useEffect(() => { const close = cleanup.current; return () => close(); }, []);
-  return <BookInformation {...bookInformation} colors={palettes[colorTheme]} onClose={() => router.back()}/>;
+  const information = useContext(BookInformationContext);
+  const {download} = useBookTransfers();
+  const colors = palettes[useTabState(state => state.colorTheme)];
+  const clear = information?.clear;
+  useEffect(() => clear, [clear]);
+  if (!information) throw new Error('Missing book information provider');
+  return <BookInformation {...information} busy={download !== null} colors={colors} onClose={() => router.back()}/>;
 }
