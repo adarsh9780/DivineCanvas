@@ -56,18 +56,18 @@ export type ProfileState = {
   "playback": {
     backgroundPlaybackAvailable: boolean;
     backgroundReadingAudio: boolean;
-    setBackgroundReadingAudio: Dispatch<SetStateAction<boolean>>;
-    savePreference: (key: string, value: string) => void;
+    setBackgroundReadingAudio: (value: boolean) => void;
     autoScrollEnabled: boolean;
     stopReadAloud: () => void;
-    setAutoScrollEnabled: Dispatch<SetStateAction<boolean>>;
+    setAutoScrollEnabled: (value: boolean) => void;
     autoScrollSeconds: number;
-    setAutoScrollSeconds: Dispatch<SetStateAction<number>>;
+    setAutoScrollSeconds: (value: number) => void;
     runtimeAvailable: boolean;
     voiceSelections: VoiceSelections;
     updateVoiceSelections: (next: VoiceSelections) => void;
     downloadModel: (model: VoiceModel, quiet?: boolean) => Promise<VoiceDownloadResult>;
     previewVoice: (model: VoiceModel, lang: "en" | "hi" | "sa", text: string, voiceId: string) => Promise<import("./speech/engine").GeneratedSpeech>;
+    beginPreview: (model: VoiceModel) => (() => void) | undefined;
     downloadingModel: VoiceModel | null;
     voiceDownload: number | null;
     cancelVoiceDownload: () => void;
@@ -76,13 +76,11 @@ export type ProfileState = {
   "music": {
     musicDragging: boolean;
     musicDefaultEnabled: boolean;
-    setMusicDefaultEnabled: Dispatch<SetStateAction<boolean>>;
-    setMusicOverride: Dispatch<SetStateAction<"reader" | "paused" | "app" | null>>;
-    setting: (key: string, value: string) => Promise<void>;
+    setMusicDefaultEnabled: (value: boolean) => void;
     musicEverywhere: boolean;
-    setMusicEverywhere: Dispatch<SetStateAction<boolean>>;
+    setMusicEverywhere: (value: boolean) => void;
     musicVolume: number;
-    setMusicVolume: Dispatch<SetStateAction<number>>;
+    setMusicVolume: (value: number, persist?: boolean) => void;
     shuffleMusic: () => void;
     musicQueue: string[];
     musicOrder: string[];

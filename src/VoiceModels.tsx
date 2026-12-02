@@ -31,25 +31,53 @@ const haptic=()=>{void Haptics.selectionAsync().catch(()=>{});};
 const mb=(n:number)=>(n/1000000).toFixed(1)+' MB';
 const formatRate=(n:number)=>Number.isInteger(n)?n.toFixed(1):String(n);
 
-type Props={colors:Palette;selections:VoiceSelections;onChange:(v:VoiceSelections)=>void;onDownload:(m:VoiceModel,quiet?:boolean)=>Promise<VoiceDownloadResult>;onPreview:(m:VoiceModel,l:SpeechLanguage,text:string,voiceId:string)=>Promise<GeneratedSpeech>;downloading:VoiceModel|null;progress:number|null;onCancel:()=>void;revision:number};
-export function VoiceModels({colors,selections,onChange,onDownload,onPreview,downloading,progress,onCancel,revision}:Props) {
+type Props={colors:Palette;selections:VoiceSelections;onChange:(v:VoiceSelections)=>void;onDownload:(m:VoiceModel,quiet?:boolean)=>Promise<VoiceDownloadResult>;onPreview:(m:VoiceModel,l:SpeechLanguage,text:string,voiceId:string)=>Promise<GeneratedSpeech>;beginPreview:(model:VoiceModel)=>(()=>void)|undefined;downloading:VoiceModel|null;progress:number|null;onCancel:()=>void;revision:number};
+export function VoiceModels({colors,selections,onChange,onDownload,onPreview,beginPreview,downloading,progress,onCancel,revision}:Props) {
   const {appLanguage}=useAppLanguage();const hi=appLanguage==='hi';
   const [busy,setBusy]=useState<string|null>(null);const [playing,setPlaying]=useState<string|null>(null);
   const [pending,setPending]=useState<{model:VoiceModel;lang:SpeechLanguage}|null>(null);const [failed,setFailed]=useState<Partial<Record<VoiceModel,boolean>>>({});const selectionInFlight=useRef(false);const network=Network.useNetworkState();const offline=networkOffline(network);
   const player=useAudioPlayer(null);const alive=useRef(true);const current=useRef<GeneratedSpeech|null>(null);
-  useEffect(()=>{alive.current=true;const listener=player.addListener('playbackStatusUpdate',event=>{if(event.didJustFinish)setPlaying(null);});return()=>{alive.current=false;listener.remove();player.pause();const file=current.current;if(file)setTimeout(()=>void file.dispose().catch(()=>{}),30000);};},[player]);
+  const releasePreview=useRef<(() => void) | null>(null);
+  useEffect(() => {
+    alive.current=true;
+    const listener=player.addListener('playbackStatusUpdate',event => {
+      if (event.didJustFinish) {
+        releasePreview.current?.();
+        releasePreview.current=null;
+        setPlaying(null);
+      }
+    });
+    return () => {
+      alive.current=false;
+      listener.remove();
+      player.pause();
+      releasePreview.current?.();
+      releasePreview.current=null;
+      const file=current.current;
+      if (file) setTimeout(() => void file.dispose().catch(()=>{}),30000);
+    };
+  },[player]);
   const label=(lang:SpeechLanguage)=>lang==='en'?(hi?'अंग्रेज़ी':'English'):lang==='hi'?(hi?'हिन्दी':'Hindi'):(hi?'संस्कृत':'Sanskrit');
   const detail={fontSize:14,lineHeight:20,color:colors.muted};const action={color:colors.accent,fontSize:15,fontWeight:'600' as const};
-  const stop=()=>{player.pause();setPlaying(null);};
+  const stop=()=>{
+    player.pause();
+    releasePreview.current?.();
+    releasePreview.current=null;
+    setPlaying(null);
+  };
   async function play(model:VoiceModel,lang:SpeechLanguage,configured=false) {
     const key=configured?`${lang}-${model}-current`:`${model}-${lang}`;if(playing===key){stop();return;}
-    stop();setBusy(key);
+    stop();
+    const release=beginPreview(model);
+    if (!release) return;
+    releasePreview.current=release;
+    setBusy(key);
     try {
       const choice=selections[lang];const gender=(modelVoices[choice.model][lang].find(v=>v.id===choice.voiceId)?.name ?? 'Female') as Gender;const target=modelVoices[model][lang].find(v=>v.name===gender);if(!target)throw new Error('Sample unavailable.');
-      if(!modelInstalled(model)){const source=bundledSamples[model][lang]?.[gender];if(!source)throw new Error('Sample unavailable.');await configureReadingAudio(false);player.replace(source);player.play();setPlaying(key);return;}
-      const file=await onPreview(model,lang,samples[lang],target.id);if(!alive.current){await file.dispose();return;}
-      const old=current.current;current.current=file;await configureReadingAudio(false);player.replace({uri:file.uri});player.play();setPlaying(key);if(old)setTimeout(()=>void old.dispose().catch(()=>{}),30000);
-    } catch(error){if(alive.current)Alert.alert(hi?'नमूना नहीं चल सका':'Could not play sample',error instanceof Error?error.message:(hi?'फिर प्रयास करें।':'Please try again.'));}
+      if(!modelInstalled(model)){const source=bundledSamples[model][lang]?.[gender];if(!source)throw new Error('Sample unavailable.');await configureReadingAudio(false);if(releasePreview.current!==release)return;player.replace(source);player.play();setPlaying(key);return;}
+      const file=await onPreview(model,lang,samples[lang],target.id);if(releasePreview.current!==release){await file.dispose();return;}
+      const old=current.current;current.current=file;await configureReadingAudio(false);if(releasePreview.current!==release)return;player.replace({uri:file.uri});player.play();setPlaying(key);if(old)setTimeout(()=>void old.dispose().catch(()=>{}),30000);
+    } catch(error){if(releasePreview.current===release)stop();if(alive.current)Alert.alert(hi?'नमूना नहीं चल सका':'Could not play sample',error instanceof Error?error.message:(hi?'फिर प्रयास करें।':'Please try again.'));}
     finally {if(alive.current)setBusy(null);}
   }
   async function selectModel(model:VoiceModel,lang:SpeechLanguage,select=true) {

@@ -190,47 +190,44 @@ function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,setting
         </ScrollView>;
 }
 
-function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,savePreference,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision}}: {presentation: ProfilePresentation; state: ProfileState["playback"]}) {
+function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision}}: {presentation: ProfilePresentation; state: ProfileState["playback"]}) {
   return <ScrollView {...settingsScrollProps('playback')} contentContainerStyle={styles.settingsList}>
           {backgroundPlaybackAvailable && <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}>
               <Text style={styles.settingsMenuTitle}>{t("Background read-aloud")}</Text>
               <Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'जब पढ़कर सुनाना चालू हो, तब लॉक स्क्रीन पर आवाज़ और संगीत जारी रखें।':'When read-aloud is playing, continue the voice and music on the lock screen.'}</Text>
             </View>
-            <Switch accessibilityLabel={t("Background read-aloud")} value={backgroundReadingAudio} onValueChange={value => {
-              setBackgroundReadingAudio(value);
-              savePreference('background-reading-audio', String(value));
-            }} trackColor={{true: colors.accent}} />
+            <Switch accessibilityLabel={t("Background read-aloud")} value={backgroundReadingAudio} onValueChange={setBackgroundReadingAudio} trackColor={{true: colors.accent}} />
           </View>}
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Auto-scroll")}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'समय पूरा होने पर अगला अंश दिखाएँ। पढ़कर सुनाने पर आवाज़ पूरी होने के बाद आगे बढ़ेगा।':'Move to the next passage after a set time. Read-aloud advances when the voice finishes.'}</Text></View>
-            <Switch accessibilityLabel={t("Auto-scroll")} value={autoScrollEnabled} onValueChange={value => {if (value) stopReadAloud(); setAutoScrollEnabled(value); savePreference('auto-scroll-enabled', String(value));}} trackColor={{true: colors.accent}} />
+            <Switch accessibilityLabel={t("Auto-scroll")} value={autoScrollEnabled} onValueChange={value => {if (value) stopReadAloud(); setAutoScrollEnabled(value);}} trackColor={{true: colors.accent}} />
           </View>
           <View style={{paddingVertical:18,opacity:autoScrollEnabled?1:0.45}}>
             <View style={styles.blurHeading}><Text style={styles.settingsMenuTitle}>{t("Time per passage")}</Text><Text style={styles.settingsMenuDescription}>{autoScrollSeconds} {t("seconds")}</Text></View>
-            <Slider disabled={!autoScrollEnabled} accessibilityLabel={t("Time per passage")} accessibilityValue={{min:3,max:30,now:autoScrollSeconds,text:`${autoScrollSeconds} ${t("seconds")}`}} minimumValue={3} maximumValue={30} step={1} value={autoScrollSeconds} onValueChange={value => {if(value!==autoScrollSeconds){void Haptics.selectionAsync().catch(()=>{});setAutoScrollSeconds(value);savePreference('auto-scroll-seconds', String(value));}}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
+            <Slider disabled={!autoScrollEnabled} accessibilityLabel={t("Time per passage")} accessibilityValue={{min:3,max:30,now:autoScrollSeconds,text:`${autoScrollSeconds} ${t("seconds")}`}} minimumValue={3} maximumValue={30} step={1} value={autoScrollSeconds} onValueChange={value => {if(value!==autoScrollSeconds){void Haptics.selectionAsync().catch(()=>{});setAutoScrollSeconds(value);}}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
             <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={styles.settingsMenuDescription}>3 s</Text><Text style={styles.settingsMenuDescription}>30 s</Text></View>
           </View>
           <View style={{height:1,backgroundColor:colors.line}} />
           {runtimeAvailable && downloadedResourcesRow()}
-          {runtimeAvailable && <VoiceModels colors={colors} selections={voiceSelections} onChange={updateVoiceSelections} onDownload={downloadModel} onPreview={previewVoice} downloading={downloadingModel} progress={voiceDownload} onCancel={cancelVoiceDownload} revision={modelRevision} />}
+          {runtimeAvailable && <VoiceModels colors={colors} selections={voiceSelections} onChange={updateVoiceSelections} onDownload={downloadModel} onPreview={previewVoice} beginPreview={beginPreview} downloading={downloadingModel} progress={voiceDownload} onCancel={cancelVoiceDownload} revision={modelRevision} />}
           {!runtimeAvailable && <Text style={styles.imageHelp}>{t("Reading aloud requires a development build.")}</Text>}
         </ScrollView>;
 }
 
-function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,setMusicOverride,setting,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic}}: {presentation: ProfilePresentation; state: ProfileState["music"]}) {
+function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic}}: {presentation: ProfilePresentation; state: ProfileState["music"]}) {
   return <ScrollView {...settingsScrollProps('music')} scrollEnabled={!musicDragging} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ऐप खोलने पर लागू होने वाली पसंद।':'Sets the default when you open the app.'}</Text></View>
-            <Switch accessibilityLabel={appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'} value={musicDefaultEnabled} onValueChange={value => {setMusicDefaultEnabled(value); setMusicOverride(null); void setting('music-enabled', String(value));}} trackColor={{true: colors.accent}} />
+            <Switch accessibilityLabel={appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'} value={musicDefaultEnabled} onValueChange={setMusicDefaultEnabled} trackColor={{true: colors.accent}} />
           </View>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'पूरे ऐप में संगीत':'Music throughout the app'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पढ़ने की स्क्रीन के बाहर भी संगीत चलता रहता है।':'Keep music playing when you leave the reader.'}</Text></View>
-            <Switch accessibilityLabel={appLanguage==='hi'?'पूरे ऐप में संगीत':'Music throughout the app'} value={musicEverywhere} onValueChange={value => {setMusicEverywhere(value); setMusicOverride(null); void setting('music-everywhere', String(value));}} trackColor={{true: colors.accent}} />
+            <Switch accessibilityLabel={appLanguage==='hi'?'पूरे ऐप में संगीत':'Music throughout the app'} value={musicEverywhere} onValueChange={setMusicEverywhere} trackColor={{true: colors.accent}} />
           </View>
           <View style={{paddingVertical: 18}}>
             <View style={styles.blurHeading}><Text style={styles.settingsMenuTitle}>{t("Music volume")}</Text><Text style={styles.settingsMenuDescription}>{Math.round(musicVolume * 100)}%</Text></View>
-            <Slider accessibilityLabel={t("Music volume")} accessibilityValue={{min:0,max:100,now:Math.round(musicVolume*100)}} minimumValue={0} maximumValue={1} step={0.01} value={musicVolume} onValueChange={setMusicVolume} onSlidingComplete={value => {setMusicVolume(value); void setting('music-volume', String(value));}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
+            <Slider accessibilityLabel={t("Music volume")} accessibilityValue={{min:0,max:100,now:Math.round(musicVolume*100)}} minimumValue={0} maximumValue={1} step={0.01} value={musicVolume} onValueChange={value => setMusicVolume(value)} onSlidingComplete={value => setMusicVolume(value, true)} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
 
           </View>
           <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत शफ़ल करें':'Shuffle music'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'चुने हुए गीतों का क्रम बदलें।':'Shuffle the order of selected tracks.'}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={appLanguage==='hi'?'चुने हुए गीत शफ़ल करें':'Shuffle selected tracks'} onPress={shuffleMusic} style={{minHeight:44,paddingHorizontal:12,justifyContent:'center'}}><Text style={{color:colors.accent,fontWeight:'600'}}>{appLanguage==='hi'?'शफ़ल':'Shuffle'}</Text></Pressable></View>

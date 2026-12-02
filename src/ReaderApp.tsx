@@ -1,16 +1,15 @@
-import { downloadProgressLabel, transferFraction } from './downloadProgress';
+import { downloadProgressLabel } from './downloadProgress';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, LayoutAnimation, NativeModules, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, LayoutAnimation, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
 import { useAudioPlaylist } from 'expo-audio';
 import { useMusicPlayback } from './useMusicPlayback';
+import { usePlaybackPreferences } from './usePlaybackPreferences';
 import { useNarrationTransport } from './useNarrationTransport';
 import { useNarrationEvents } from './useNarrationEvents';
 import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
-import * as Network from 'expo-network';
-import { needsCellularConfirmation, networkOffline, type VoiceDownloadResult } from './speech/voiceDownloadState';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -34,13 +33,12 @@ import { accountEnabled, loadAccountSession, type AccountSession } from './accou
 import { TranslationReportSheet } from './TranslationReportSheet';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
-import { moveAvailableMusic, musicDropTarget, normalizeMusicOrder, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
+import { moveAvailableMusic, musicDropTarget, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
 import { ChapterScrubber } from './ChapterScrubber';
 import { MusicControlContext } from './MusicControl';
-import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
-import { createModelSession, type ModelSession } from './speech/modelSession';
+import type { ModelSession } from './speech/modelSession';
+import { useVoiceModels } from './speech/useVoiceModels';
 import { useNarrationOwner, useNarrationQueue } from './useNarrationQueue';
-import { voiceLabInstalled } from './speech/voiceLab';
 import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
@@ -201,11 +199,20 @@ export default function ReaderProvider({
   // The selected pool and uploaded photos are shared by all books.
   const activeImages = useMemo(() => bookImages.filter(image => selectedImages.includes(image.id)), [bookImages, selectedImages]);
   const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
-  const [autoScrollEnabled, setAutoScrollEnabled] = useState(false);
-  const [autoScrollSeconds, setAutoScrollSeconds] = useState(15);
+  const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
+  const savePreference = useCallback((key: string, value: string) => {
+    preferenceWrites.current = preferenceWrites.current.then(() => saveAppSetting(key, value))
+      .catch(() => Alert.alert(t("Setting could not be saved"), t("Please try selecting it again.")));
+  }, [t]);
+  const {
+    hydrate:hydratePlayback, autoScrollEnabled, setAutoScrollEnabled, autoScrollSeconds, setAutoScrollSeconds,
+    backgroundReadingAudio, setBackgroundReadingAudio, musicDefaultEnabled, setMusicDefaultEnabled,
+    musicEverywhere, setMusicEverywhere, musicVolume, setMusicVolume, musicEnabled,
+    playThroughoutApp, setMusicOverride, musicOrder, musicExcluded, currentMusic, setCurrentMusic,
+    saveMusicOrder, saveMusicExcluded, selectCurrentMusic,
+  } = usePlaybackPreferences(savePreference);
   const [readAloud, setReadAloud] = useState(false);
   const readAloudRef = useRef(false);
-  const [backgroundReadingAudio, setBackgroundReadingAudio] = useState(false);
   const [narrationOwnsControls, setNarrationOwnsControls] = useState(false);
   const [remoteReadingPaused, setRemoteReadingPaused] = useState(false);
 
@@ -219,15 +226,9 @@ export default function ReaderProvider({
   const [continuationPending, setContinuationPending] = useState(false);
   const registerContinuation = useCallback((navigator:{advance:()=>boolean; hasMore:()=>boolean}|null) => {continuationNavigator.current=navigator; setContinuationPending(!!navigator?.hasMore());}, []);
   const onContinuationChange = useCallback(() => {setContinuationPending(!!continuationNavigator.current?.hasMore()); setInteractionCount(value => value+1);}, [setInteractionCount]);
-  const [voiceSession] = useState(() => createVoiceSession?.() ?? createModelSession(createVoiceModel));
-  const [voiceSelections,setVoiceSelections]=useState<VoiceSelections>(defaultVoiceSelections);
-  const [modelRevision,setModelRevision]=useState(0);
-  const [downloadingModel,setDownloadingModel]=useState<VoiceModel|null>(null);
-  const speechWork = useRef<Promise<unknown>>(Promise.resolve());
   const narrationNavigationRevision = useRef(0);
   const {session:narrationQueue,attach:attachNarration,detach:detachNarration} = useNarrationOwner();
-  const speechDownloadAbort = useRef<AbortController | null>(null);
-  const [voiceDownload, setVoiceDownload] = useState<number | null>(null);
+  const [voiceSettings, setVoiceSettings] = useState<string>();
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
   const {dictionaryWord, dictionaryLanguage, dictionaryStatus, dictionaryError, meanings,
     dictionaryInstalled, dictionaryDownload, clearDictionary, showWord, installEnglishDictionary, removeEnglishDictionary} =
@@ -238,15 +239,6 @@ export default function ReaderProvider({
   useEffect(() => {const timer=setTimeout(() => {try {pruneSpeechCache(); setSpeechCacheBytes(speechCacheSize());} catch { /* Cache is optional. */ }},0); return () => clearTimeout(timer);}, [pathname]);
   const narrationPlayer = useAudioPlaylist({ updateInterval: 250 });
   const narrationPreparing = usePlaybackStatus(narrationPlayer, isNarrationPreparing);
-  const runtimeAvailable = Platform.OS !== 'web' && !!NativeModules.Onnxruntime;
-  const [musicDefaultEnabled, setMusicDefaultEnabled] = useState(true);
-  const [musicEverywhere, setMusicEverywhere] = useState(false);
-  const [musicOverride, setMusicOverride] = useState<'paused' | 'reader' | 'app' | null>(null);
-  const musicEnabled = musicOverride === null ? musicDefaultEnabled : musicOverride !== 'paused';
-  const playThroughoutApp = musicOverride === 'app' || musicEverywhere;
-  const [musicVolume, setMusicVolume] = useState(0.2);
-  const [musicOrder,setMusicOrder] = useState<string[]>(() => MUSIC_TRACKS.map(track => track.id));
-  const [musicExcluded,setMusicExcluded] = useState<string[]>([]);
   const [downloadedMusic,setDownloadedMusic] = useState<Record<string,boolean>>(() => Object.fromEntries(MUSIC_TRACKS.map(track => [track.id,musicDownloaded(track)])));
   const [musicDownloads,setMusicDownloads] = useState<Record<string,number>>({});
   const [musicDragging,setMusicDragging] = useState(false);
@@ -255,7 +247,6 @@ export default function ReaderProvider({
   const previewMusic=previewState?.scope===previewScope ? previewState.id : null;
   const setPreviewMusic=useCallback((id:string | null) => setPreviewState(id ? {id,scope:previewScope} : null),[previewScope]);
   const musicRowLayouts=useRef<Record<string,{y:number;height:number}>>({});
-  const [currentMusic,setCurrentMusic] = useState(DEFAULT_MUSIC_ID);
   const musicQueue = useMemo(() => musicOrder.filter(id => downloadedMusic[id]),[musicOrder,downloadedMusic]);
   const playableMusic = useMemo(() => musicQueue.filter(id => !musicExcluded.includes(id)),[musicQueue,musicExcluded]);
   const [appActive, setAppActive] = useState(AppState.currentState == null || AppState.currentState === 'active');
@@ -280,7 +271,7 @@ export default function ReaderProvider({
       return;
     }
     retryPlayback();
-  }, [appLanguage, currentMusic, hasTrack, retryPlayback]);
+  }, [appLanguage, currentMusic, hasTrack, retryPlayback, setCurrentMusic]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
@@ -308,8 +299,6 @@ export default function ReaderProvider({
     const timer=setTimeout(() => setWalkthroughSheetOpen(true), 700);
     return () => clearTimeout(timer);
   },[walkthroughVisible,walkthroughSeen,screen,pathname,textReady]);
-  const voiceInstalled=Platform.OS!=='web' && modelRevision>=0 && modelInstalled(voiceSelections[language].model);
-  const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
   const [progress] = useState(createReadingProgressCoordinator);
   const {allPositions:positionsByBook,allLast:lastByBook} = useSyncExternalStore(progress.subscribe,progress.getSnapshot,progress.getSnapshot);
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
@@ -345,30 +334,11 @@ export default function ReaderProvider({
         savedLanguage === 'en' || savedLanguage === 'hi' || savedLanguage === 'sa' ? savedLanguage : 'hi');
       const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'books-sync-banner-dismissed', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
       const values = Object.fromEntries(appearanceRows.map(row => [row.key, row.value]));
-      setVoiceSelections(parseVoiceSelections(values['voice-selections']));
+      setVoiceSettings(values['voice-selections']);
       setWalkthroughSeen(readerWalkthroughSeen(values[READER_WALKTHROUGH_KEY]));
       setSyncBannerDismissed(values['books-sync-banner-dismissed'] === 'true');
       setDefaultImmersive(values['default-fullscreen'] === 'true');
-      if (values['auto-scroll-enabled'] === 'true') setAutoScrollEnabled(true);
-      const savedScrollSeconds = Number(values['auto-scroll-seconds']);
-      if (Number.isInteger(savedScrollSeconds) && savedScrollSeconds >= 3 && savedScrollSeconds <= 60) setAutoScrollSeconds(Math.min(30,savedScrollSeconds));
-      setBackgroundReadingAudio(values['background-reading-audio'] === 'true');
-      setMusicDefaultEnabled(values['music-enabled'] !== 'false');
-      setMusicEverywhere(values['music-everywhere'] === 'true');
-      let savedOrder=MUSIC_TRACKS.map(track => track.id);
-      try {savedOrder=normalizeMusicOrder(values['music-order'] ? JSON.parse(values['music-order']) : null,savedOrder);} catch { /* Use the default order. */ }
-      setMusicOrder(savedOrder);
-      let excluded:string[]=[];
-      try {const parsed:unknown=JSON.parse(values['music-excluded'] ?? '[]'); if (Array.isArray(parsed)) excluded=parsed.filter((id):id is string => typeof id==='string' && MUSIC_TRACKS.some(track => track.id===id));} catch { /* Include all tracks. */ }
-      const available=savedOrder.filter(id => {const track=MUSIC_TRACKS.find(item => item.id===id); return !!track && musicDownloaded(track);});
-      if (!available.some(id => !excluded.includes(id))) excluded=[];
-      setMusicExcluded(excluded);
-      const allowed=available.filter(id => !excluded.includes(id));
-      const savedMusic=values['music-current'];
-      if (savedMusic && allowed.includes(savedMusic)) setCurrentMusic(savedMusic);
-      else if (allowed.length) setCurrentMusic(allowed[0]);
-      const savedVolume = values['music-volume'] === undefined ? NaN : Number(values['music-volume']);
-      if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) setMusicVolume(savedVolume);
+      hydratePlayback(values);
       const appearance = parseAppearance(values.background, values['font-size'], values['color-theme']);
       setBackground(appearance.background); setFontSize(appearance.fontSize); setColorTheme(appearance.colorTheme);
       if (values['image-tone'] === 'color' || values['image-tone'] === 'monochrome') setImageTone(values['image-tone']);
@@ -393,14 +363,9 @@ export default function ReaderProvider({
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t, createProgressStore, setColorTheme, progress, session]);
+  })(); }, [t, createProgressStore, setColorTheme, progress, session, hydratePlayback]);
 
   const setting = saveAppSetting;
-  const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
-  const savePreference = useCallback((key: string, value: string) => {
-    preferenceWrites.current = preferenceWrites.current.then(() => setting(key, value))
-      .catch(() => Alert.alert(t("Setting could not be saved"), t("Please try selecting it again.")));
-  }, [setting, t]);
   async function installMusic(track:MusicTrack) {
     if (musicDownloads[track.id]!==undefined || musicDownloaded(track)) return;
     setMusicDownloads(current => ({...current,[track.id]:0}));
@@ -417,21 +382,19 @@ export default function ReaderProvider({
       const nextExcluded=musicExcluded.filter(id => id!==track.id);
       const remaining=musicQueue.filter(id => id!==track.id && !nextExcluded.includes(id));
       if (!remaining.length) {
-        const included=nextExcluded.filter(id => id!==DEFAULT_MUSIC_ID); setMusicExcluded(included); savePreference('music-excluded',JSON.stringify(included));
-      } else if (nextExcluded.length!==musicExcluded.length) {setMusicExcluded(nextExcluded); savePreference('music-excluded',JSON.stringify(nextExcluded));}
-      if (currentMusic===track.id) {const next=remaining[0] ?? DEFAULT_MUSIC_ID; setCurrentMusic(next); savePreference('music-current',next);}
+        const included=nextExcluded.filter(id => id!==DEFAULT_MUSIC_ID); saveMusicExcluded(included);
+      } else if (nextExcluded.length!==musicExcluded.length) {saveMusicExcluded(nextExcluded);}
+      if (currentMusic===track.id) {const next=remaining[0] ?? DEFAULT_MUSIC_ID; selectCurrentMusic(next);}
       setDownloadedMusic(current => ({...current,[track.id]:false}));
     } catch {Alert.alert(appLanguage==='hi'?'संगीत हटाया नहीं जा सका':'Could not remove music',t('Please try again.'));}
   }
   function shuffleMusic() {
     const order = shuffleSelectedMusic(musicOrder, playableMusic);
-    setMusicOrder(order);
-    savePreference('music-order', JSON.stringify(order));
+    saveMusicOrder(order);
     const first = order.find(id => playableMusic.includes(id));
     if (first) {
       setMusicError(false);
-      setCurrentMusic(first);
-      savePreference('music-current', first);
+      selectCurrentMusic(first);
     }
   }
   function selectMusic(track:MusicTrack) {
@@ -439,15 +402,15 @@ export default function ReaderProvider({
     if (!musicDownloaded(track)) {setDownloadedMusic(current => ({...current,[id]:false})); Alert.alert(appLanguage==='hi'?'गीत उपलब्ध नहीं है':'Track unavailable',appLanguage==='hi'?'कृपया इसे फिर से डाउनलोड करें।':'Please download it again.'); return;}
     const next=toggleShuffleExclusion(musicExcluded,id,musicQueue);
     if (!next) {Alert.alert(appLanguage==='hi'?'एक गीत चुनें':'Keep one track',appLanguage==='hi'?'कम से कम एक गीत चुनें।':'Choose at least one track.'); return;}
-    setMusicExcluded(next); savePreference('music-excluded',JSON.stringify(next));
-    if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setMusicError(false); setCurrentMusic(first); savePreference('music-current',first);}}
+    saveMusicExcluded(next);
+    if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setMusicError(false); selectCurrentMusic(first);}}
   }
   const reorderMusicTo=useCallback((id:string,target:string) => {
     if (id===target) return;
-    const next=moveAvailableMusic(musicOrder,musicQueue,id,target); setMusicOrder(next); savePreference('music-order',JSON.stringify(next));
+    const next=moveAvailableMusic(musicOrder,musicQueue,id,target); saveMusicOrder(next);
     const title=MUSIC_TRACKS.find(track => track.id===id)?.title ?? id;
     AccessibilityInfo.announceForAccessibility(`${title}: ${appLanguage==='hi'?'क्रम':'position'} ${next.filter(item => musicQueue.includes(item)).indexOf(id)+1} / ${musicQueue.length}`);
-  },[musicOrder,musicQueue,savePreference,appLanguage,setMusicOrder]);
+  },[musicOrder,musicQueue,appLanguage,saveMusicOrder]);
   const reorderMusic=useCallback((id:string, direction:-1|1) => {
     const index=musicQueue.indexOf(id); const target=musicQueue[index+direction];
     if (target) reorderMusicTo(id,target);
@@ -709,48 +672,29 @@ export default function ReaderProvider({
   }), [stopReadAloud, setNarrationError, setReadAloud, setNarrating, setRemoteReadingPaused]);
   useNarrationEvents(narrationPlayer, narrationQueue, backgroundPlaybackAvailable, narrationEvents);
 
-  const getSpeechEngine = useCallback((model: VoiceModel = voiceSelections[language].model) =>
-    voiceSession.engine(model), [language, voiceSelections, voiceSession]);
-  const downloadModel = useCallback(async (model:VoiceModel, quiet=false):Promise<VoiceDownloadResult> => {
-    if (!runtimeAvailable) {Alert.alert(t("Development build needed"),t("This voice requires an app build with the speech runtime. Expo Go cannot run it.")); return 'failed';}
-    if (speechDownloadAbort.current) return 'cancelled';
-    const controller=new AbortController();speechDownloadAbort.current=controller;
-    try {
-      let network:Network.NetworkState={};try {network=await Network.getNetworkStateAsync();} catch { /* Unknown connection: let the download report any error. */ }
-      if(networkOffline(network)) {if(!quiet)Alert.alert(appLanguage==='hi'?'इंटरनेट से जुड़ें':'Connect to download');return 'offline';}
-      const bytes=modelDownloadBytes(model);
-      if(needsCellularConfirmation(network,bytes)) {
-        const accepted=await new Promise<boolean>(resolve=>Alert.alert(appLanguage==='hi'?'मोबाइल डेटा से डाउनलोड करें?':'Download using mobile data?',`${(bytes/1000000).toFixed(1)} MB`,[{text:appLanguage==='hi'?'रद्द करें':'Cancel',style:'cancel',onPress:()=>resolve(false)},{text:appLanguage==='hi'?'डाउनलोड':'Download',onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)}));
-        if(!accepted || controller.signal.aborted)return 'cancelled';
-      }
-      if(controller.signal.aborted)return 'cancelled';
-      setDownloadingModel(model);setVoiceDownload(0);stopReadAloud();await speechWork.current;const engine=await getSpeechEngine(model);
-      const sharedBytes = model==='kokoro' && modelInstalled('paradee') ? modelBytes('paradee') : 0;
-      await engine.install({signal:controller.signal,onProgress:p=>{
-        const total = (p.totalBytes ?? modelBytes(model)) - sharedBytes;
-        setVoiceDownload(transferFraction(p.completedBytes-sharedBytes,total,total));
-      }});
-      if(!controller.signal.aborted){setModelRevision(n=>n+1);return 'success';}
-      return 'cancelled';
-    } catch(error) {setPendingVoiceStart(null);if(!controller.signal.aborted && !quiet)Alert.alert(t("Voice download failed"),error instanceof Error?error.message:t("Please try again."));return controller.signal.aborted?'cancelled':'failed';}
-    finally {speechDownloadAbort.current=null;setDownloadingModel(null);setVoiceDownload(null);}
-  },[runtimeAvailable,t,stopReadAloud,getSpeechEngine,setDownloadingModel,setVoiceDownload,setModelRevision,setPendingVoiceStart,appLanguage]);
+  const {
+    installed:modelInstalled, downloadBytes:modelDownloadBytes, storageBytes:voiceStorageBytes,
+    runtimeAvailable, voiceSelections, modelRevision, downloadingModel, voiceDownload,
+    updateVoiceSelections, downloadModel, previewVoice, beginPreview, removeModel, cancelDownload, isBusy, synthesize,
+  } = useVoiceModels({createVoiceSession, stopReadAloud, savePreference, t, appLanguage, initialValues:voiceSettings});
+  const voiceInstalled = runtimeAvailable && modelRevision >= 0 && modelInstalled(voiceSelections[language].model);
+  const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
   const requestVoice = useCallback((passage: Passage, targetBookId:string = activeBookId, targetLanguage:'en'|'hi'|'sa' = language) => {
     if (!runtimeAvailable) {Alert.alert(t("Development build needed"), t("The offline voice requires an app build with the speech runtime. Expo Go cannot run it.")); return;}
-    if (speechDownloadAbort.current) {Alert.alert(t("Download in progress"), t("The reading voice is already downloading.")); return;}
+    if (isBusy()) {Alert.alert(t("Download in progress"), t("The reading voice is already downloading.")); return;}
     Alert.alert(t("Download offline voice?"), `${voiceSelections[targetLanguage].model} · ${appLanguage==='hi'?'अधिकतम':'up to'} ${(modelDownloadBytes(voiceSelections[targetLanguage].model)/1000000).toFixed(1)} MB`, [
       {text:t("Not now"), style:'cancel'},
       {text:t("Download"), onPress:() => {setPendingVoiceStart({bookId:targetBookId, passageId:passage.id, language:targetLanguage}); void downloadModel(voiceSelections[targetLanguage].model).then(result=>{if(result!=='success')setPendingVoiceStart(null);});}},
     ]);
-  }, [activeBookId, downloadModel, language, runtimeAvailable, t, setPendingVoiceStart, voiceSelections, appLanguage]);
+  }, [activeBookId, downloadModel, isBusy, language, modelDownloadBytes, runtimeAvailable, t, setPendingVoiceStart, voiceSelections, appLanguage]);
 
-  function cancelVoiceDownload() {setPendingVoiceStart(null); speechDownloadAbort.current?.abort();}
+  function cancelVoiceDownload() {setPendingVoiceStart(null); cancelDownload();}
   function freedStorage(bytes:number) {
     const size=`${(bytes/1e6).toFixed(1)} MB`;
     return appLanguage==='hi'?`${size} जगह खाली होगी`:`Frees ${size}`;
   }
   function downloadedResourceBytes() {
-    const modelTotal = runtimeAvailable ? (['paradee','kokoro','ninada'] as const).reduce((sum,model)=>sum+modelStorageBytes(model),0) : 0;
+    const modelTotal = voiceStorageBytes();
     const bookTotal = books.reduce((sum,book)=>sum+(installedBooks[book.id] ? installedBooks[book.id]?.bytes ?? 0 : 0),0);
     const musicTotal = MUSIC_TRACKS.reduce((sum,track)=>sum+(track.id!==DEFAULT_MUSIC_ID && downloadedMusic[track.id] ? track.bytes : 0),0);
     return modelTotal + bookTotal + musicTotal + speechCacheBytes + (dictionaryInstalled ? (englishDictionary?.installedBytes() ?? 0) : 0);
@@ -770,16 +714,6 @@ export default function ReaderProvider({
     try { await installEnglishDictionary(); }
     catch { Alert.alert(t("Dictionary download failed"), appLanguage === 'hi' ? 'शब्दकोश डाउनलोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें और कुछ देर बाद फिर प्रयास करें।' : 'The dictionary could not be downloaded. Check your internet connection and try again later.'); }
   }
-  async function removeModel(model:VoiceModel) {
-    if(speechDownloadAbort.current || Object.values(voiceSelections).some(choice=>choice.model===model || (model==='paradee' && choice.model==='kokoro')))return;
-    if(model==='paradee' && voiceLabInstalled('kokoro')) {Alert.alert(appLanguage==='hi'?'Kokoro के लिए Paradee आवश्यक है':'Paradee is needed by Kokoro',appLanguage==='hi'?'पहले Kokoro हटाएँ।':'Remove Kokoro first.');return;}
-    try {stopReadAloud();await speechWork.current;const engine=await getSpeechEngine(model);await engine.uninstall();setModelRevision(n=>n+1);}
-    catch(error){Alert.alert(t("Could not remove voice"),error instanceof Error?error.message:t("Please try again."));}
-  }
-  function updateVoiceSelections(next:VoiceSelections) {stopReadAloud();setVoiceSelections(next);savePreference('voice-selections',JSON.stringify(next));}
-  async function previewVoice(model:VoiceModel,lang:'en'|'hi'|'sa',text:string,voiceId:string) {
-    stopReadAloud();const task=speechWork.current.then(async()=>{const engine=await getSpeechEngine(model);const selected=voiceSelections[lang];return engine.synthesize({text,language:lang,voiceId,rate:selected.rate,expressiveness:selected.expressiveness});});speechWork.current=task.catch(()=>{});return task;
-  }
   const narrationAllowed = ready && readingOpen && readingAudioAllowed && !walkthroughVisible &&
     editing === null && dictionaryWord === null && sharingId === null;
   useEffect(() => {
@@ -795,20 +729,17 @@ export default function ReaderProvider({
       if (activeBookId !== pendingVoiceStart.bookId || passages.at(index)?.id !== pendingVoiceStart.passageId || language !== pendingVoiceStart.language) return;
       if (autoScrollEnabled) {
         setAutoScrollEnabled(false);
-        savePreference('auto-scroll-enabled', 'false');
       }
       readAloudRef.current = true;
       setReadAloud(true);
     }, 0);
     return () => clearTimeout(timer);
-  }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, savePreference]);
+  }, [pendingVoiceStart, voiceInstalled, voiceDownload, textReady, narrationAllowed, activeBookId, passages, index, language, autoScrollEnabled, setAutoScrollEnabled]);
 
 
   const generateNarration = useCallback((position: number, signal: AbortSignal) => {
-    const task = speechWork.current.then(async () => {
-      if (signal.aborted) throw new Error('Speech cancelled.');
-      const engine = await getSpeechEngine();
-      const choice = voiceSelections[language];
+    const choice = voiceSelections[language];
+    return synthesize(choice.model, async engine => {
       const voice = engine.info.voices.find(candidate => candidate.id === choice.voiceId && candidate.languages.includes(language));
       if (!voice) throw new Error(t('No voice is available for this language.'));
       const row = await readText(activeBookId,reader => reader.readAt(position));
@@ -816,10 +747,8 @@ export default function ReaderProvider({
       if (!row?.[language]?.trim()) throw new Error(t('Could not read this passage'));
       return cachedSpeech(engine, {text:row[language], language, voiceId:voice.id, rate:choice.rate,
         expressiveness:choice.model === 'ninada' ? choice.expressiveness : undefined}, signal);
-    });
-    speechWork.current = task.catch(() => {});
-    return task;
-  }, [getSpeechEngine, voiceSelections, language, readText, activeBookId, t]);
+    }, signal);
+  }, [synthesize, voiceSelections, language, readText, activeBookId, t]);
   const narrationStarted = useCallback(() => setNarrating(true), [setNarrating]);
   const applyNarrationPosition = useCallback((position: number) => {
     // Save the position even when the screen is locked.
@@ -866,7 +795,6 @@ export default function ReaderProvider({
     }
     if (autoScrollEnabled) {
       setAutoScrollEnabled(false);
-      savePreference('auto-scroll-enabled', 'false');
     }
     readAloudRef.current = true;
     setReadAloud(true);
@@ -902,10 +830,8 @@ export default function ReaderProvider({
   }
 
   useEffect(() => () => {
-    speechDownloadAbort.current?.abort();
     detachNarration()?.queue.dispose();
-    void speechWork.current.finally(() => voiceSession.dispose()).catch(console.warn);
-  }, [detachNarration, voiceSession]);
+  }, [detachNarration]);
 
   const advanceContinuation = useCallback(() => continuationNavigator.current?.advance(), []);
   const advancePassage = useCallback((position: number) => {
@@ -952,7 +878,6 @@ export default function ReaderProvider({
       if (runtimeAvailable && modelInstalled(voiceSelections[targetLanguage].model)) {
         if (autoScrollEnabled) {
           setAutoScrollEnabled(false);
-          savePreference('auto-scroll-enabled', 'false');
         }
         readAloudRef.current = true;
         setReadAloud(true);
@@ -1036,7 +961,7 @@ export default function ReaderProvider({
       pauseMusic();
       setMusicError(false);
     }
-  }, [cancelPendingLanguageTap, previewMusic, setPreviewMusic, musicFailed, musicRequested, retryMusic, readingOpen, pauseMusic, setMusicError]);
+  }, [cancelPendingLanguageTap, previewMusic, setPreviewMusic, musicFailed, musicRequested, retryMusic, readingOpen, pauseMusic, setMusicError, setMusicOverride]);
   const musicActionLabel = musicFailed && musicRequested ? t("Music unavailable. Tap to retry")
     : musicRequested ? (appLanguage==='hi'?'संगीत रोकें':'Pause music') : (appLanguage==='hi'?'संगीत चलाएँ':'Play music');
   const musicControlState = useMemo(() => ({
@@ -1057,8 +982,8 @@ export default function ReaderProvider({
     "walkthroughs":{walkthroughSaving,resetWalkthrough},
     "dictionary":{dictionaryDownload,freedStorage,dictionaryInstalled,englishDictionary,installDictionaryFromSettings},
     "downloads":{runtimeAvailable,voiceSelections,removeModel,voiceDownload,books,installedBooks,confirmRemoveBook,downloadedMusic,deleteMusic,dictionaryDownload,dictionaryInstalled,englishDictionary,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes},
-    "playback":{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,savePreference,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision},
-    "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,setMusicOverride,setting,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
+    "playback":{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision},
+    "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
     "chapter-select":{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter},
     "chapter-images":{pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage},
     "reading":{defaultImmersive,setDefaultImmersive,savePreference,fontSize,setFontSize,background,setBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,setImageTone,setImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages},
