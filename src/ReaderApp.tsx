@@ -4,16 +4,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting } from './appDatabase';
 import { useAudioPlaylist } from 'expo-audio';
-import { useMusicLibrary } from './useMusicLibrary';
-import { usePlaybackPreferences } from './usePlaybackPreferences';
+import { useMusicLibraryState } from './useMusicLibrary';
+import { useReaderMusicPlayback } from './useReaderMusicPlayback';
+import { usePlaybackPreferencesState } from './usePlaybackPreferences';
 import { useNarrationTransport } from './useNarrationTransport';
 import { useNarrationEvents } from './useNarrationEvents';
 import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
-import { useAnnotations } from './useAnnotations';
-import { useReaderWalkthrough } from './useReaderWalkthrough';
+import { useAnnotationsState } from './useAnnotations';
+import { ReaderWalkthroughProvider, useReaderWalkthrough } from './useReaderWalkthrough';
 import { usePathname, useRouter } from 'expo-router';
-import { createTabStore, TabStateContext } from './TabState';
-import { BookInformationContext, BookLibraryContext, BookTransfersContext, ChapterNavigationContext, NoteEditorContext, SavedPassagesContext, type BookLibraryActions } from './BookRouteState';
+import { useTabState } from './TabState';
+import { BookInformationContext, BookLibraryContext, BookTransfersContext, ChapterNavigationContext, SavedPassagesContext, type BookLibraryActions } from './BookRouteState';
 import { ReaderSceneContext, type ReaderSceneState } from './ReaderScene';
 import { VoiceDownloadNoticeContext } from './BooksSurface';
 import { sharePassageImage } from './shareImage';
@@ -21,7 +22,7 @@ import { useReadingPositionSync } from './useReadingPositionSync';
 import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
-import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, removeRetiredMusic } from './musicLibrary';
+import { DEFAULT_MUSIC_ID, MUSIC_TRACKS } from './musicLibrary';
 import { ChapterScrubber } from './ChapterScrubber';
 import { MusicControlContext } from './MusicControl';
 import type { ModelSession } from './speech/modelSession';
@@ -49,10 +50,12 @@ import { useBooksSession } from './BooksSession';
 import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
 import { chapterReadingProgress } from './readingProgress';
-import { palettes, ColorTheme, Palette } from './readingAppearance';
-import { ProfileStateProvider, type ProfileState } from './profileState';
-import { useReadingAppearance } from './useReadingAppearance';
-import { useProfileNavigation } from './useProfileNavigation';
+import { palettes, Palette } from './readingAppearance';
+import { ChapterImageNavigationProvider, DownloadedResourcesProvider, ReadingAccountProvider, ReadingVoiceProvider } from './readerFeatureScopes';
+import { useReaderSettingsIO } from './ReaderFeatureProviders';
+import { shallowEqual } from './featureScope';
+import { useAppearanceState } from './useReadingAppearance';
+import { useProfileNavigationState } from './useProfileNavigation';
 
 type Screen = 'read' | 'chapters' | 'saved' | 'books';
 
@@ -94,30 +97,19 @@ export default function ReaderProvider({
   const readerView = useRef<React.ComponentRef<typeof View>>(null);
   const sharing = useRef(false);
   const [sharingId, setSharingId] = useState<string | null>(null);
-  const profileNavigation = useProfileNavigation();
-  const {openSettingsPage,closeSettingsPage} = profileNavigation;
-  const [tabStore] = useState(createTabStore);
-  const setColorTheme = useCallback((colorTheme:ColorTheme) => {
-    const current = tabStore.getSnapshot();
-    if (current.colorTheme !== colorTheme) tabStore.update({...current,colorTheme});
-  }, [tabStore]);
-  const colorTheme = useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot, tabStore.getSnapshot).colorTheme;
-  const preferenceWrites = useRef<Promise<unknown>>(Promise.resolve());
-  const enqueuePreference = useCallback((write:()=>Promise<unknown>) => {
-    preferenceWrites.current = preferenceWrites.current.then(write)
-      .catch(() => Alert.alert(t("Setting could not be saved"), t("Please try selecting it again.")));
-  }, [t]);
-  const savePreference = useCallback((key:string, value:string) => {
-    enqueuePreference(() => saveAppSetting(key, value));
-  }, [enqueuePreference]);
-  const {
-    background, chooseBackground, chooseTheme, defaultImmersive, chooseDefaultImmersive, hydrateAppearance,
-    fontSize, chooseFontSize, imageTone, chooseImageTone, imageBlur, setImageBlur, commitImageBlur, imageFilters,
-    activeImages, bookImages, selectedImages, addingImages, toggleImage, addImages,
-    pickerBookId, setPickerBookId, pickerChapter, setPickerChapter, chapterSearch, setChapterSearch,
-    imagePickerReturn, setImagePickerReturn, chapterOverrides, updateChapterImage, imageForChapter,
-    shuffleMessage, setShuffleMessage, shuffleChapterImages,
-  } = useReadingAppearance({setColorTheme, enqueuePreference, savePreference, appLanguage, t});
+  const profileNavigation = useProfileNavigationState(state => state, shallowEqual);
+  const {openSettingsPage} = profileNavigation;
+  const {tabStore, savePreference} = useReaderSettingsIO(state => state, shallowEqual);
+  const colorTheme = useTabState(state => state.colorTheme);
+  const {background, defaultImmersive, hydrateAppearance, fontSize, imageFilters, activeImages,
+    setPickerBookId, setPickerChapter, setChapterSearch, setImagePickerReturn,
+    imageForChapter, shuffleMessage, setShuffleMessage, shuffleChapterImages} = useAppearanceState(state => ({
+    background:state.background, defaultImmersive:state.defaultImmersive, hydrateAppearance:state.hydrateAppearance,
+    fontSize:state.fontSize, imageFilters:state.imageFilters, activeImages:state.activeImages,
+    setPickerBookId:state.setPickerBookId, setPickerChapter:state.setPickerChapter, setChapterSearch:state.setChapterSearch,
+    setImagePickerReturn:state.setImagePickerReturn, imageForChapter:state.imageForChapter, shuffleMessage:state.shuffleMessage,
+    setShuffleMessage:state.setShuffleMessage, shuffleChapterImages:state.shuffleChapterImages,
+  }), shallowEqual);
   const colors = palettes[colorTheme];
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [screen, setScreen] = useState<Screen>('books');
@@ -141,14 +133,12 @@ export default function ReaderProvider({
   const index = reading.previewPosition ?? reading.position;
   const activeBook = books.find(book => book.id === activeBookId) ?? books[0];
   const {passages, chapters} = activeBook;
-  const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
   const {
-    hydrate:hydratePlayback, autoScrollEnabled, setAutoScrollEnabled, autoScrollSeconds, setAutoScrollSeconds,
-    backgroundReadingAudio, setBackgroundReadingAudio, musicDefaultEnabled, setMusicDefaultEnabled,
-    musicEverywhere, setMusicEverywhere, musicVolume, setMusicVolume, musicEnabled,
-    playThroughoutApp, setMusicOverride, musicOrder, musicExcluded, currentMusic, setCurrentMusic,
-    saveMusicOrder, saveMusicExcluded, selectCurrentMusic,
-  } = usePlaybackPreferences(savePreference);
+    hydrate:hydratePlayback, autoScrollEnabled, setAutoScrollEnabled, autoScrollSeconds,
+    backgroundReadingAudio,
+    musicVolume, musicEnabled,
+    playThroughoutApp, setMusicOverride, currentMusic, setCurrentMusic,
+  } = usePlaybackPreferencesState(state => state, shallowEqual);
   const [readAloud, setReadAloud] = useState(false);
   const readAloudRef = useRef(false);
   const [narrationOwnsControls, setNarrationOwnsControls] = useState(false);
@@ -190,18 +180,13 @@ export default function ReaderProvider({
   const nativeBackgroundAudio = backgroundPlaybackAvailable && backgroundReadingAudio;
   const readingAudioAllowed = appActive || nativeBackgroundAudio;
   const readingOpen = screen === 'read' && pathname === '/reader';
-  const {
-    downloadedMusic, musicDownloads, musicDragging, setMusicDragging, previewScope,
-    previewMusic, setPreviewMusic, setPreviewState, musicRowLayouts, musicQueue,
-    pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic,
-    installMusic, deleteMusic, shuffleMusic, selectMusic, dropMusic, reorderMusic,
-  } = useMusicLibrary({
-    previewScope:`${pathname}:${profileNavigation.isWideIPad ? profileNavigation.stackKey : ''}`,
-    musicOrder, musicExcluded, saveMusicOrder, saveMusicExcluded, selectCurrentMusic, appLanguage, t,
-    narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
-    remoteReadingPaused, readingOpen, appActive, ready, musicEnabled, playThroughoutApp,
-    musicVolume, narrating, currentMusic, setCurrentMusic,
-  });
+  const {previewMusic, setPreviewMusic, pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic}
+    = useReaderMusicPlayback({
+      appLanguage, narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
+      remoteReadingPaused, readingOpen, appActive, ready, musicEnabled, playThroughoutApp,
+      musicVolume, narrating, currentMusic, setCurrentMusic,
+    });
+  const downloadedMusic = useMusicLibraryState(state => state.downloadedMusic);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
@@ -210,7 +195,7 @@ export default function ReaderProvider({
 
 
 
-  const {saved, notes, editing, setEditing, hydrateAnnotations, toggle, saveNote} = useAnnotations(ready, t);
+  const {saved, notes, editing, setEditing, hydrateAnnotations, toggle} = useAnnotationsState(state => state, shallowEqual);
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const {readText, duringChange, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
     useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
@@ -221,9 +206,9 @@ export default function ReaderProvider({
   }), [bookRepository,duringChange,clearText,refreshInstalled]);
   const clearBookInfo = useCallback(() => setBookInfo(null), []);
   const textReady = !!currentText;
+  const walkthrough = useReaderWalkthrough({ready, readingOpen, textReady, appLanguage});
   const {walkthroughVisible,walkthroughSheetOpen,walkthroughStep,walkthroughSaving,setWalkthroughStep,
-    finishWalkthrough,resetWalkthrough,hydrateWalkthrough,offerWalkthrough}
-    = useReaderWalkthrough({ready, readingOpen, textReady, appLanguage});
+    finishWalkthrough,hydrateWalkthrough,offerWalkthrough} = walkthrough;
   const [progress] = useState(createReadingProgressCoordinator);
   const {allPositions:positionsByBook,allLast:lastByBook} = useSyncExternalStore(progress.subscribe,progress.getSnapshot,progress.getSnapshot);
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
@@ -240,10 +225,9 @@ export default function ReaderProvider({
 
   useEffect(() => { (async () => {
     try {
-      removeRetiredMusic();
       const database = await openAppDatabase();
       db.current = database;
-      await hydrateAnnotations(database);
+      await hydrateAnnotations();
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
       const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
       const loadedProgress = await createProgressStore(database).load();
@@ -679,7 +663,6 @@ export default function ReaderProvider({
   })), [chapters, passages, chapterPositions, activeBook.progressUnit, appLanguage, localChapter, localProgress]);
   const useBookImages = background === 'images';
   const currentBackground = imageForChapter(activeBook.id,passages.at(index)?.chapter ?? 1);
-  const pickerBackground = imageForChapter(pickerBookId,pickerChapter);
   const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
   const toggleReadingMusic = useCallback(() => {
     cancelPendingLanguageTap();
@@ -704,21 +687,6 @@ export default function ReaderProvider({
   }, [hideTabs,tabStore]);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const profileTitle = appLanguage === 'hi' ? 'प्रोफ़ाइल' : 'Profile';
-  const profileState: ProfileState = {
-    navigation:profileNavigation,profile,resourceBytes:downloadedResourceBytes(),
-    "account":{updateProfile,readingSyncEnabled,setReadingSync,onSaved:profileNavigation.afterSave},
-    menu:{openSettingsPage},
-    "walkthroughs":{walkthroughSaving,resetWalkthrough},
-    "dictionary":{freedStorage,installDictionaryFromSettings},
-    "downloads":{runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes},
-    "playback":{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision},
-    "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
-    "chapter-select":{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter},
-    "chapter-images":{pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage},
-    "reading":{defaultImmersive,chooseDefaultImmersive,fontSize,chooseFontSize,background,chooseBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,chooseImageTone,setImageBlur,commitImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages},
-    "appearance":{colorTheme,chooseTheme},
-  };
-
   function switchReadingLanguage() {
     cancelPendingLanguageTap();
     clearSelection();
@@ -876,10 +844,15 @@ export default function ReaderProvider({
     } : null,
   };
   return (
-    <TabStateContext.Provider value={tabStore}>
       <MusicControlContext.Provider value={musicControlState}>
         <ReaderHeaderContext.Provider value={headerState}>
-          <ProfileStateProvider value={profileState}>
+          <ReadingAccountProvider value={{profile,updateProfile,readingSyncEnabled,setReadingSync}}>
+            <ReaderWalkthroughProvider value={walkthrough}>
+            <ChapterImageNavigationProvider value={{openChapterImages}}>
+            <ReadingVoiceProvider value={{backgroundPlaybackAvailable,stopReadAloud,runtimeAvailable,voiceSelections,
+              updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision,removeModel}}>
+            <DownloadedResourcesProvider value={{resourceBytes:downloadedResourceBytes(),confirmRemoveBook,freedStorage,
+              confirmRemoveDictionary,installDictionaryFromSettings,speechCacheBytes,setSpeechCacheBytes}}>
             <DictionaryContext.Provider value={dictionary}>
               <BookCatalogContext.Provider value={bookCatalog}>
                 <BookTransfersContext.Provider value={bookTransfers}>
@@ -891,13 +864,11 @@ export default function ReaderProvider({
                     }}>
                       <ChapterNavigationContext.Provider value={{items:chapterItems, onSelect:selectChapter}}>
                         <SavedPassagesContext.Provider value={{items:savedItems, onSelect:jump, activate:activateSaved}}>
-                          <NoteEditorContext.Provider value={editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}>
                             <VoiceDownloadNoticeContext.Provider value={{progress:voiceDownload, cancel:cancelVoiceDownload}}>
                               <ReaderSceneContext.Provider value={readerScene}>
                                 <ReaderViewportContext.Provider value={viewport}>{children}</ReaderViewportContext.Provider>
                               </ReaderSceneContext.Provider>
                             </VoiceDownloadNoticeContext.Provider>
-                          </NoteEditorContext.Provider>
                         </SavedPassagesContext.Provider>
                       </ChapterNavigationContext.Provider>
                     </BookInformationContext.Provider>
@@ -905,10 +876,13 @@ export default function ReaderProvider({
                 </BookTransfersContext.Provider>
               </BookCatalogContext.Provider>
             </DictionaryContext.Provider>
-          </ProfileStateProvider>
+            </DownloadedResourcesProvider>
+            </ReadingVoiceProvider>
+            </ChapterImageNavigationProvider>
+            </ReaderWalkthroughProvider>
+          </ReadingAccountProvider>
         </ReaderHeaderContext.Provider>
       </MusicControlContext.Provider>
-    </TabStateContext.Provider>
   );
 }
 const createStyles = (colors: Palette) => StyleSheet.create({loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},imageReference:{color:'#ffffff'},reference:{fontSize:14,color:colors.muted},});

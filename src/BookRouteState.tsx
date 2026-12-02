@@ -19,10 +19,6 @@ export const ChapterNavigationContext = createContext<PassageNavigation | null>(
 export const SavedPassagesContext = createContext<{
   items(): PassageNavigationItem[]; onSelect(position: number): void; activate(): void;
 } | null>(null);
-export const NoteEditorContext = createContext<{
-  id: string; initial: string; save(note: string): Promise<boolean>; close(): void;
-} | null>(null);
-
 export function useBookTransfers() {
   const transfers = useContext(BookTransfersContext);
   if (!transfers) throw new Error('Missing book transfers provider');

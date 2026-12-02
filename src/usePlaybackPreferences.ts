@@ -1,3 +1,4 @@
+import { createFeatureScope } from './featureScope';
 import { useCallback, useState } from 'react';
 import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, musicDownloaded } from './musicLibrary';
 import { normalizeMusicOrder } from './musicQueue';
@@ -92,3 +93,5 @@ export function usePlaybackPreferences(save: (key: string, value: string) => voi
     setMusicVolume,
   };
 }
+
+export const {Provider:PlaybackPreferencesProvider, useStateSlice:usePlaybackPreferencesState} = createFeatureScope<ReturnType<typeof usePlaybackPreferences>>('PlaybackPreferences');

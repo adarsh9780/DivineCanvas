@@ -2,6 +2,7 @@ import React from 'react';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { BooksSessionProvider } from '../../BooksSession';
 import ReaderProvider from '../../ReaderApp';
+import { ReaderFeatureProviders } from '../../ReaderFeatureProviders';
 import { useTabState } from '../../TabState';
 import { useAppLanguage } from '../../AppLanguage';
 import { palettes } from '../../readingAppearance';
@@ -18,4 +19,4 @@ function SectionTabs() {
     <NativeTabs.Trigger name="settings"><NativeTabs.Trigger.Icon sf="person.crop.circle" md="account_circle"/><NativeTabs.Trigger.Label>{appLanguage==='hi'?'प्रोफ़ाइल':'Profile'}</NativeTabs.Trigger.Label></NativeTabs.Trigger>
   </NativeTabs>;
 }
-export default function TabLayout() {return <BooksSessionProvider><ReaderProvider><SectionTabs/></ReaderProvider></BooksSessionProvider>;}
+export default function TabLayout() {return <BooksSessionProvider><ReaderFeatureProviders><ReaderProvider><SectionTabs/></ReaderProvider></ReaderFeatureProviders></BooksSessionProvider>;}

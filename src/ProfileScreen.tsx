@@ -28,7 +28,15 @@ import { backgrounds, backgroundLabels, palettes, fontSizes, type Palette } from
 import type { ProfileNavigation } from './useProfileNavigation';
 import type { SettingsPage } from './profileNavigation';
 
-import { useProfilePanel } from './profileState';
+import { shallowEqual } from './featureScope';
+import { useAppearanceState } from './useReadingAppearance';
+import { useBooksSession } from './BooksSession';
+import { useStoreSelector } from './useStoreSelector';
+import { useProfileNavigationState } from './useProfileNavigation';
+import { useReaderWalkthroughState } from './useReaderWalkthrough';
+import { usePlaybackPreferencesState } from './usePlaybackPreferences';
+import { useMusicLibraryState } from './useMusicLibrary';
+import { useChapterImageNavigationState, useDownloadedResourcesState, useReadingAccountState, useReadingVoiceState } from './readerFeatureScopes';
 
 type ProfilePresentation = {
   colors:Palette;
@@ -56,9 +64,9 @@ export function ProfileScreen({page}: {page:SettingsPage}) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {appLanguage,t} = useAppLanguage();
   const profileTitle = appLanguage === 'hi' ? 'प्रोफ़ाइल' : 'Profile';
-  const profile = useProfilePanel('profile');
-  const navigation = useProfilePanel('navigation');
-  const resourceBytes = useProfilePanel('resourceBytes');
+  const profile = useReadingAccountState(state => state.profile);
+  const navigation = useProfileNavigationState(state => state, shallowEqual);
+  const resourceBytes = useDownloadedResourcesState(state => state.resourceBytes);
   const {openSettingsPage,closeSettingsPage,settingsScrollProps} = navigation;
   const settingsIcon = (page:keyof typeof profileIcons) => <SymbolView name={{...profileIcons[page],web:profileIcons[page].android}} size={22} tintColor={colors.accent} accessible={false}/>;
   const profileCard = accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')}
@@ -126,20 +134,23 @@ function renderPanel(page:SettingsPage,presentation:ProfilePresentation) {
 }
 
 function ProfileAccountPage({presentation:{colors,settingsScrollProps}}: {presentation: ProfilePresentation}) {
-  const {updateProfile,readingSyncEnabled,setReadingSync,onSaved} = useProfilePanel('account');
+  const {updateProfile,readingSyncEnabled,setReadingSync} = useReadingAccountState(
+    ({updateProfile,readingSyncEnabled,setReadingSync}) => ({updateProfile,readingSyncEnabled,setReadingSync}), shallowEqual,
+  );
+  const onSaved = useProfileNavigationState(state => state.afterSave);
   return <ProfileAccountPanel colors={colors} scrollProps={settingsScrollProps('account')}
           onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined}
           onSaved={onSaved}/>;
 }
 
 function ProfileMenuPage({presentation:{colors,appLanguage,t,settingsScrollProps,profileCard,settingsIcon}}: {presentation: ProfilePresentation}) {
-  const {openSettingsPage} = useProfilePanel('menu');
+  const openSettingsPage = useProfileNavigationState(state => state.openSettingsPage);
   return <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
           scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/>;
 }
 
 function ProfileWalkthroughsPage({presentation:{colors,settingsScrollProps}}: {presentation: ProfilePresentation}) {
-  const {walkthroughSaving,resetWalkthrough} = useProfilePanel('walkthroughs');
+  const {walkthroughSaving,resetWalkthrough} = useReaderWalkthroughState(({walkthroughSaving,resetWalkthrough}) => ({walkthroughSaving,resetWalkthrough}), shallowEqual);
   return <ProfileWalkthroughPanel colors={colors} scrollProps={settingsScrollProps('walkthroughs')}
           walkthroughSaving={walkthroughSaving} resetWalkthrough={resetWalkthrough}/>;
 }
@@ -157,7 +168,7 @@ function ProfileCreditsPage({presentation:{colors,settingsScrollProps}}: {presen
 }
 
 function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
-  const {freedStorage,installDictionaryFromSettings} = useProfilePanel('dictionary');
+  const {freedStorage,installDictionaryFromSettings} = useDownloadedResourcesState(({freedStorage,installDictionaryFromSettings}) => ({freedStorage,installDictionaryFromSettings}), shallowEqual);
   const dictionary = useDictionary();
   const dictionaryDownload = useDictionaryState(dictionary, state => state.progress);
   const dictionaryInstalled = useDictionaryState(dictionary, state => state.installed);
@@ -172,7 +183,12 @@ function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settin
 }
 
 function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,removeResourceButton}}: {presentation: ProfilePresentation}) {
-  const {runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes} = useProfilePanel('downloads');
+  const {runtimeAvailable,voiceSelections,removeModel,voiceDownload} = useReadingVoiceState(
+    ({runtimeAvailable,voiceSelections,removeModel,voiceDownload}) => ({runtimeAvailable,voiceSelections,removeModel,voiceDownload}), shallowEqual,
+  );
+  const {confirmRemoveBook,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes}
+    = useDownloadedResourcesState(state => state, shallowEqual);
+  const {downloadedMusic,deleteMusic} = useMusicLibraryState(({downloadedMusic,deleteMusic}) => ({downloadedMusic,deleteMusic}), shallowEqual);
   const catalog = useBookCatalogStore();
   const {books, installedBooks} = useBookCatalogState(catalog, state => state.library);
   const dictionary = useDictionary();
@@ -204,7 +220,12 @@ function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,setting
 }
 
 function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
-  const {backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision} = useProfilePanel('playback');
+  const {backgroundPlaybackAvailable,stopReadAloud,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,
+    previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision}
+    = useReadingVoiceState(state => state, shallowEqual);
+  const {backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds}
+    = usePlaybackPreferencesState(({backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds}) =>
+      ({backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds}), shallowEqual);
   return <ScrollView {...settingsScrollProps('playback')} contentContainerStyle={styles.settingsList}>
           {backgroundPlaybackAvailable && <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}>
@@ -230,7 +251,10 @@ function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settings
 }
 
 function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
-  const {musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic} = useProfilePanel('music');
+  const {musicDragging,shuffleMusic,musicQueue,downloadedMusic,musicDownloads,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic} = useMusicLibraryState(state => state, shallowEqual);
+  const {musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,musicOrder,musicExcluded}
+    = usePlaybackPreferencesState(({musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,musicOrder,musicExcluded}) =>
+      ({musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,musicOrder,musicExcluded}), shallowEqual);
   return <ScrollView {...settingsScrollProps('music')} scrollEnabled={!musicDragging} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ऐप खोलने पर लागू होने वाली पसंद।':'Sets the default when you open the app.'}</Text></View>
@@ -267,8 +291,20 @@ function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScr
         </ScrollView>;
 }
 
-function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage}}: {presentation: ProfilePresentation}) {
-  const {chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter} = useProfilePanel('chapter-select');
+function localizeChapter(title:string, appLanguage:string, t:(text:string)=>string) {
+  return appLanguage === 'hi' ? t(title).replace(/Vol\. ([IVX]+) · Chapter (.+)/, 'खंड $1 · अध्याय $2') : title;
+}
+
+function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage,t}}: {presentation: ProfilePresentation}) {
+  const {chapterSearch,setChapterSearch,pickerBookId,pickerChapter,setPickerChapter} = useAppearanceState(
+    ({chapterSearch,setChapterSearch,pickerBookId,pickerChapter,setPickerChapter}) =>
+      ({chapterSearch,setChapterSearch,pickerBookId,pickerChapter,setPickerChapter}), shallowEqual,
+  );
+  const catalog = useBookCatalogStore();
+  const books = useBookCatalogState(catalog, state => state.library.books);
+  const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
+  const closeSettingsPage = useProfileNavigationState(state => state.closeSettingsPage);
+  const localChapter = (title:string) => localizeChapter(title, appLanguage, t);
   return <View style={{flex:1,paddingHorizontal:24}}>
           <TextInput accessibilityLabel={appLanguage==='hi'?'अध्याय खोजें':'Search chapters'} value={chapterSearch} onChangeText={setChapterSearch} placeholder={appLanguage==='hi'?'अध्याय संख्या या नाम खोजें':'Search chapter number or title'} placeholderTextColor={colors.muted} style={{color:colors.ink,borderBottomWidth:1,borderColor:colors.line,paddingVertical:14,fontSize:16}} />
           <FlatList keyboardShouldPersistTaps="handled" data={pickerBook.chapters.filter(chapter => `${chapter.number} ${chapter.title} ${chapter.detail ?? ''}`.toLowerCase().includes(chapterSearch.trim().toLowerCase()))} keyExtractor={chapter => String(chapter.number)} renderItem={({item}) => <Pressable accessibilityRole="button" accessibilityState={{selected:pickerChapter===item.number}} onPress={() => {setPickerChapter(item.number); closeSettingsPage();}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय':'Chapter'} {item.number}</Text><Text style={styles.settingsMenuDescription}>{localChapter(item.title)}</Text></View>{pickerChapter===item.number && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>} />
@@ -276,7 +312,15 @@ function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage}}: {p
 }
 
 function ProfileChapterImagesPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
-  const {pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage} = useProfilePanel('chapter-images');
+  const {imagePickerReturn,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,
+    pickerChapter,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage,imageForChapter}
+    = useAppearanceState(state => state, shallowEqual);
+  const catalog = useBookCatalogStore();
+  const books = useBookCatalogState(catalog, state => state.library.books);
+  const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
+  const pickerBackground = imageForChapter(pickerBookId,pickerChapter);
+  const openSettingsPage = useProfileNavigationState(state => state.openSettingsPage);
+  const localChapter = (title:string) => localizeChapter(title, appLanguage, t);
   return <ScrollView {...settingsScrollProps('chapter-images')} contentContainerStyle={styles.settingsContent}>
           <View><Text style={styles.preferenceLabel}>{appLanguage==='hi'?'पुस्तक':'Book'}</Text><Text style={[styles.settingsMenuTitle,{marginTop:8}]}>{t(pickerBook.title)}</Text><Text style={styles.imageHelp}>{appLanguage==='hi'?'हर पुस्तक और अध्याय का चुनाव अलग से सहेजा जाता है।':'Choices are saved separately for each book and chapter.'}</Text>
             {imagePickerReturn==='reading' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8,paddingVertical:12}}>{books.map(book => <Pressable key={book.id} accessibilityRole="radio" accessibilityState={{checked:pickerBookId===book.id}} onPress={() => {setPickerBookId(book.id);setPickerChapter(book.chapters[0]?.number ?? 1);setShuffleMessage('');}} style={[styles.language,pickerBookId===book.id && styles.selectedOption]}><Text style={[styles.languageText,pickerBookId===book.id && styles.selectedText]}>{t(book.title)}</Text></Pressable>)}</ScrollView>}
@@ -291,7 +335,18 @@ function ProfileChapterImagesPage({presentation:{colors,styles,appLanguage,t,set
 }
 
 function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
-  const {defaultImmersive,chooseDefaultImmersive,fontSize,chooseFontSize,background,chooseBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,chooseImageTone,setImageBlur,commitImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages} = useProfilePanel('reading');
+  const {defaultImmersive,chooseDefaultImmersive,fontSize,chooseFontSize,background,chooseBackground,imageTone,imageBlur,
+    imageFilters,chooseImageTone,setImageBlur,commitImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages,imageForChapter}
+    = useAppearanceState(state => state, shallowEqual);
+  const colorTheme = useTabState(state => state.colorTheme);
+  const openChapterImages = useChapterImageNavigationState(state => state.openChapterImages);
+  const session = useBooksSession();
+  const {bookId,position} = useStoreSelector(session, ({bookId,position,previewPosition}) =>
+    ({bookId,position:previewPosition ?? position}), shallowEqual);
+  const catalog = useBookCatalogStore();
+  const books = useBookCatalogState(catalog, state => state.library.books);
+  const activeBook = books.find(book => book.id===bookId) ?? books[0];
+  const currentBackground = imageForChapter(activeBook.id,activeBook.passages.at(position)?.chapter ?? 1);
   return <ScrollView {...settingsScrollProps('reading')} contentContainerStyle={styles.settingsContent}>
           <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पुस्तक खोलते समय नियंत्रण छिपाएँ। पढ़ते समय पिंच करके उन्हें फिर दिखा सकते हैं।':'Hide controls when you open a book. Pinch inward while reading to show them.'}</Text></View><Switch accessibilityLabel={appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'} value={defaultImmersive} onValueChange={chooseDefaultImmersive} trackColor={{true:colors.accent}}/></View>
           <View style={[styles.preferenceGroup,styles.readingGroup]}><View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Text size")}</Text><Text style={styles.imageHelp}>{t("Choose a comfortable size for reading.")}</Text></View><View style={styles.sizeOptions}>
@@ -327,7 +382,8 @@ function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsS
 }
 
 function ProfileAppearancePage({presentation:{styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
-  const {colorTheme,chooseTheme} = useProfilePanel('appearance');
+  const colorTheme = useTabState(state => state.colorTheme);
+  const chooseTheme = useAppearanceState(state => state.chooseTheme);
   return <ScrollView {...settingsScrollProps('appearance')} contentContainerStyle={styles.settingsContent}>
           <View style={styles.preferenceGroup}>
             <View><Text style={styles.preferenceLabel}>{t("Color palette")}</Text><Text style={styles.imageHelp}>{t("Choose a coordinated set of colors for the app.")}</Text></View>

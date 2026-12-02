@@ -1,3 +1,4 @@
+import { createFeatureScope } from './featureScope';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -192,3 +193,5 @@ export function useReadingAppearance({setColorTheme, enqueuePreference, savePref
     shuffleMessage, setShuffleMessage, shuffleChapterImages,
   };
 }
+
+export const {Provider:AppearanceProvider, useStateSlice:useAppearanceState} = createFeatureScope<ReturnType<typeof useReadingAppearance>>('Appearance');

@@ -1,25 +1,21 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { createFeatureScope } from './featureScope';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert } from 'react-native';
-import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, type MusicTrack } from './musicLibrary';
+import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
 import { moveAvailableMusic, musicDropTarget, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
-import { useMusicPlayback } from './useMusicPlayback';
+import type { usePlaybackPreferences } from './usePlaybackPreferences';
 
-type Options = Omit<Parameters<typeof useMusicPlayback>[0], 'playableMusic' | 'previewMusic'> & {
+type Options = {
   previewScope: string;
-  musicOrder: string[];
-  musicExcluded: string[];
-  saveMusicOrder(value: string[]): void;
-  saveMusicExcluded(value: string[]): void;
-  selectCurrentMusic(id: string): void;
+  preferences: Pick<ReturnType<typeof usePlaybackPreferences>,
+    'musicOrder' | 'musicExcluded' | 'saveMusicOrder' | 'saveMusicExcluded' | 'selectCurrentMusic' | 'currentMusic'>;
   appLanguage: string;
   t(text: string): string;
 };
 
-export function useMusicLibrary({
-  previewScope, musicOrder, musicExcluded, saveMusicOrder, saveMusicExcluded, selectCurrentMusic,
-  appLanguage, t, ...playback
-}: Options) {
-  const {currentMusic, setCurrentMusic} = playback;
+export function useMusicLibrary({previewScope, preferences, appLanguage, t}: Options) {
+  const {musicOrder, musicExcluded, saveMusicOrder, saveMusicExcluded, selectCurrentMusic, currentMusic} = preferences;
+  useEffect(() => {removeRetiredMusic();}, []);
   const [downloadedMusic,setDownloadedMusic] = useState<Record<string,boolean>>(() => Object.fromEntries(MUSIC_TRACKS.map(track => [track.id,musicDownloaded(track)])));
   const musicTransfers = useRef(new Set<string>());
   const [musicDownloads,setMusicDownloads] = useState<Record<string,number>>({});
@@ -30,20 +26,10 @@ export function useMusicLibrary({
   const musicRowLayouts=useRef<Record<string,{y:number;height:number}>>({});
   const musicQueue = useMemo(() => musicOrder.filter(id => downloadedMusic[id]),[musicOrder,downloadedMusic]);
   const playableMusic = useMemo(() => musicQueue.filter(id => !musicExcluded.includes(id)),[musicQueue,musicExcluded]);
-  const {pause:pauseMusic, retryPlayback, setMusicError, hasTrack, musicFailed, waitingForMusic} = useMusicPlayback({
-    ...playback, playableMusic, previewMusic,
-  });
-
-  const retryMusic = useCallback(() => {
-    const trackAvailable = hasTrack(currentMusic);
-    if (currentMusic !== DEFAULT_MUSIC_ID && !trackAvailable) {
-      setDownloadedMusic(current => ({ ...current, [currentMusic]: false }));
-      setCurrentMusic(DEFAULT_MUSIC_ID);
-      Alert.alert(appLanguage === 'hi' ? 'गीत उपलब्ध नहीं है' : 'Track unavailable', appLanguage === 'hi' ? 'कृपया इसे फिर से डाउनलोड करें।' : 'Please download it again.');
-      return;
-    }
-    retryPlayback();
-  }, [appLanguage, currentMusic, hasTrack, retryPlayback, setCurrentMusic]);
+  const [retryRevision, setRetryRevision] = useState(0);
+  const markUnavailable = useCallback((id:string) => {
+    setDownloadedMusic(current => ({...current,[id]:false}));
+  }, []);
 
   const installMusic = useCallback(async (track:MusicTrack) => {
     if (musicTransfers.current.has(track.id) || musicDownloaded(track)) return;
@@ -73,18 +59,18 @@ export function useMusicLibrary({
     saveMusicOrder(order);
     const first = order.find(id => playableMusic.includes(id));
     if (first) {
-      setMusicError(false);
+      setRetryRevision(value => value + 1);
       selectCurrentMusic(first);
     }
-  }, [musicOrder, playableMusic, saveMusicOrder, setMusicError, selectCurrentMusic]);
+  }, [musicOrder, playableMusic, saveMusicOrder, selectCurrentMusic]);
   const selectMusic = useCallback((track:MusicTrack) => {
     const id=track.id;
     if (!musicDownloaded(track)) {setDownloadedMusic(current => ({...current,[id]:false})); Alert.alert(appLanguage==='hi'?'गीत उपलब्ध नहीं है':'Track unavailable',appLanguage==='hi'?'कृपया इसे फिर से डाउनलोड करें।':'Please download it again.'); return;}
     const next=toggleShuffleExclusion(musicExcluded,id,musicQueue);
     if (!next) {Alert.alert(appLanguage==='hi'?'एक गीत चुनें':'Keep one track',appLanguage==='hi'?'कम से कम एक गीत चुनें।':'Choose at least one track.'); return;}
     saveMusicExcluded(next);
-    if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setMusicError(false); selectCurrentMusic(first);}}
-  }, [appLanguage, musicExcluded, musicQueue, saveMusicExcluded, currentMusic, setMusicError, selectCurrentMusic]);
+    if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setRetryRevision(value => value + 1); selectCurrentMusic(first);}}
+  }, [appLanguage, musicExcluded, musicQueue, saveMusicExcluded, currentMusic, selectCurrentMusic]);
   const reorderMusicTo=useCallback((id:string,target:string) => {
     if (id===target) return;
     const next=moveAvailableMusic(musicOrder,musicQueue,id,target); saveMusicOrder(next);
@@ -102,7 +88,9 @@ export function useMusicLibrary({
   return {
     downloadedMusic, musicDownloads, musicDragging, setMusicDragging, previewScope,
     previewMusic, setPreviewMusic, setPreviewState, musicRowLayouts, musicQueue,
-    pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic,
+    playableMusic, retryRevision, markUnavailable,
     installMusic, deleteMusic, shuffleMusic, selectMusic, dropMusic, reorderMusic,
   };
 }
+
+export const {Provider:MusicLibraryProvider, useStateSlice:useMusicLibraryState} = createFeatureScope<ReturnType<typeof useMusicLibrary>>('MusicLibrary');

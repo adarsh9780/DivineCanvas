@@ -1,3 +1,4 @@
+import { createFeatureScope } from './featureScope';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import { saveAppSetting } from './appDatabase';
@@ -48,3 +49,5 @@ export function useReaderWalkthrough({ready, readingOpen, textReady, appLanguage
   return {walkthroughVisible,walkthroughSheetOpen,walkthroughStep,walkthroughSaving,setWalkthroughStep,
     finishWalkthrough,resetWalkthrough,hydrateWalkthrough,offerWalkthrough};
 }
+
+export const {Provider:ReaderWalkthroughProvider, useStateSlice:useReaderWalkthroughState} = createFeatureScope<ReturnType<typeof useReaderWalkthrough>>('ReaderWalkthrough');

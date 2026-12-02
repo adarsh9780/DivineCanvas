@@ -1,3 +1,4 @@
+import { createFeatureScope } from './featureScope';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'expo-router';
 import { Platform, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
@@ -34,3 +35,5 @@ export function useProfileNavigation() {
 }
 
 export type ProfileNavigation = ReturnType<typeof useProfileNavigation>;
+
+export const {Provider:ProfileNavigationProvider, useStateSlice:useProfileNavigationState} = createFeatureScope<ProfileNavigation>('ProfileNavigation');

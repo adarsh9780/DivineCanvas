@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { ProfileStateProvider, useProfilePanel, type ProfileState } from '../src/profileState';
+import { createFeatureScope, shallowEqual } from '../src/featureScope';
 
 it('keeps Profile subscribers stable when other panels change', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -10,16 +10,17 @@ it('keeps Profile subscribers stable when other panels change', async () => {
   const root = createRoot(container);
   const resetWalkthrough = vi.fn(async () => {});
   const fixture = {resourceBytes:0, walkthroughs:{walkthroughSaving:false, resetWalkthrough}};
+  const {Provider, useStateSlice} = createFeatureScope<typeof fixture>('Test Profile feature');
   const readPanel = vi.fn();
 
   function WalkthroughSettings() {
-    const {walkthroughSaving} = useProfilePanel('walkthroughs');
+    const {walkthroughSaving} = useStateSlice(state => state.walkthroughs, shallowEqual);
     readPanel();
     return <output>{walkthroughSaving ? 'Saving' : 'Ready'}</output>;
   }
   const screen = <WalkthroughSettings/>;
   const publish = (value: typeof fixture) => act(async () => {
-    root.render(<ProfileStateProvider value={value as unknown as ProfileState}>{screen}</ProfileStateProvider>);
+    root.render(<Provider value={value}>{screen}</Provider>);
   });
 
   try {

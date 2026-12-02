@@ -1,27 +1,29 @@
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { usePreventRemove, useRouter } from 'expo-router';
-import { NoteEditorContext } from '../../../BookRouteState';
+import { useAnnotationsState } from '../../../useAnnotations';
+import { shallowEqual } from '../../../featureScope';
 import { useTabState } from '../../../TabState';
 import { useAppLanguage } from '../../../AppLanguage';
 import { palettes } from '../../../readingAppearance';
 
 export default function NoteEditorScreen() {
-  const noteEditor = useContext(NoteEditorContext);
+  const {editing, initialNote, saveNote, setEditing} = useAnnotationsState(({editing,notes,saveNote,setEditing}) =>
+    ({editing,initialNote:editing ? notes[editing] ?? '' : '',saveNote,setEditing}), shallowEqual);
   const {appLanguage, t} = useAppLanguage();
   const router = useRouter();
   const colors = palettes[useTabState(state => state.colorTheme)];
-  const [initial] = useState(noteEditor?.initial ?? '');
+  const [initial] = useState(initialNote);
   const [note, setNote] = useState(initial);
   const [saving, setSaving] = useState(false);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const close = useRef(noteEditor?.close);
+  const close = useRef(setEditing);
 
   useEffect(() => {
     // A native sheet may still be presenting when its input first mounts.
     const closeEditor = close.current;
     const focus = setTimeout(() => input.current?.focus(), 450);
-    return () => { clearTimeout(focus); Keyboard.dismiss(); closeEditor?.(); };
+    return () => { clearTimeout(focus); Keyboard.dismiss(); closeEditor(null); };
   }, []);
 
   const disablePrevention = usePreventRemove(note !== initial, ({repeat}) => {
@@ -38,9 +40,9 @@ export default function NoteEditorScreen() {
   });
 
   async function save() {
-    if (!noteEditor || saving) return;
+    if (!editing || saving) return;
     setSaving(true);
-    const saved = await noteEditor.save(note);
+    const saved = await saveNote(note);
     setSaving(false);
     if (saved) { Keyboard.dismiss(); disablePrevention(); router.back(); }
   }
