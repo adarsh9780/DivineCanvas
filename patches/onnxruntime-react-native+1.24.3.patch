@@ -8,9 +8,11 @@ diff --git a/node_modules/onnxruntime-react-native/android/build.gradle b/node_m
 +    extractLibs "com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0@aar"
 +  } else {
 +    extractLibs "com.microsoft.onnxruntime:onnxruntime-android:1.32.0@aar"
-@@ -251,2 +251,2 @@
+@@ -250,3 +250,3 @@
+-  if (VersionNumber.parse(REACT_NATIVE_VERSION) < VersionNumber.parse("0.71")) {
 -    extractLibs "com.facebook.fbjni:fbjni:+:headers"
 -    extractLibs "com.facebook.fbjni:fbjni:+"
++  if (REACT_NATIVE_VERSION.split("\\.")[0].toInteger() == 0 && REACT_NATIVE_MINOR_VERSION < 71) {
 +    extractLibs "com.facebook.fbjni:fbjni:0.7.0:headers"
 +    extractLibs "com.facebook.fbjni:fbjni:0.7.0"
 @@ -257 +257 @@
