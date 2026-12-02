@@ -1,5 +1,5 @@
 import { downloadProgressLabel, transferFraction } from './downloadProgress';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, VirtualizedList, Image, LayoutAnimation, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
@@ -30,6 +30,7 @@ import type { Filters } from 'react-native-svg/filter-image';
 import Slider from '@react-native-community/slider';
 import { StatusBar } from 'expo-status-bar';
 import { usePathname, useRouter } from 'expo-router';
+import { createTabStore, TabStateContext } from './TabState';
 import { ReaderSectionsContext, type SettingsPage } from './ReaderSections';
 import { sharePassageImage } from './shareImage';
 import { useReadingPositionSync } from './useReadingPositionSync';
@@ -159,7 +160,12 @@ export default function ReaderProvider({
     } else router.push({pathname:'/settings/[page]',params:{page}});
   }
   const [background, setBackground] = useState<Background>('images');
-  const [colorTheme, setColorTheme] = useState<ColorTheme>('paper');
+  const [tabStore] = useState(createTabStore);
+  const setColorTheme = useCallback((colorTheme:ColorTheme) => {
+    const current = tabStore.getSnapshot();
+    if (current.colorTheme !== colorTheme) tabStore.update({...current,colorTheme});
+  }, [tabStore]);
+  const colorTheme = useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot, tabStore.getSnapshot).colorTheme;
   const [imageSeed, setImageSeed] = useState(1);
   const [chapterOverrides,setChapterOverrides] = useState<ChapterImageOverrides>({});
   const [bookImageSeeds,setBookImageSeeds] = useState<BookImageSeeds>({});
@@ -426,7 +432,7 @@ export default function ReaderProvider({
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t, createProgressStore]);
+  })(); }, [t, createProgressStore, setColorTheme]);
 
   const setting = saveAppSetting;
   const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
@@ -1149,6 +1155,11 @@ export default function ReaderProvider({
     label:musicActionLabel, disabled:!ready, loading:waitingForMusic,
     failed:musicFailed && musicRequested, playing:musicRequested, toggle:toggleReadingMusic,
   }), [musicActionLabel, ready, waitingForMusic, musicFailed, musicRequested, toggleReadingMusic]);
+  const hideTabs = screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')));
+  useLayoutEffect(() => {
+    const current = tabStore.getSnapshot();
+    if (current.hideTabs !== hideTabs) tabStore.update({...current,hideTabs});
+  }, [hideTabs,tabStore]);
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.accent}/></View>;
   const settingsIcons = {
     account:{ios:'person.crop.circle',android:'account_circle'},
@@ -1559,15 +1570,15 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,
+  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},renderSettings,colorTheme,
       bookInformation:{bookInfo,busy:bookDownload!==null,
         removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
         onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);}},
       dictionaryResult:{dictionaryWord,dictionaryLanguage,dictionaryStatus,dictionaryError,dictionaryDownload,meanings,
         downloadLabel:freedStorage(englishDictionary?.downloadBytes ?? 0),
         onDownload:() => {if (dictionaryWord) void showWord(dictionaryWord,dictionaryLanguage,true);}},
-      clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)},hideTabs:screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')))}}>{children}
-  </ReaderSectionsContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider>;
+      clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}}>{children}
+  </ReaderSectionsContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({
   panel: {padding:16, paddingBottom:8, marginBottom:12, borderRadius:16, borderWidth:StyleSheet.hairlineWidth},

@@ -4,13 +4,13 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAppLanguage } from '../../AppLanguage';
-import { useReaderSections } from '../../ReaderSections';
+import { useTabState } from '../../TabState';
 import { SectionHeader } from '../../SectionHeader';
 import { palettes } from '../../readingAppearance';
 
 export default function ExploreTab() {
   const {appLanguage}=useAppLanguage();
-  const {colorTheme}=useReaderSections();
+  const colorTheme = useTabState(state => state.colorTheme);
   const colors=palettes[colorTheme];
   const router=useRouter();
   return <SafeAreaView style={[styles.root,{backgroundColor:colors.paper}]} edges={['top','left','right']}>
