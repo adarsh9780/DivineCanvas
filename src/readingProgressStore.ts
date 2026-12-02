@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { bookPositionKey, chapterPositionKey, SAVE_POSITION_SQL } from './readingProgress';
 
-type ProgressSnapshot = {
+export type ProgressSnapshot = {
   allPositions: Record<string, Record<number, string>>;
   allLast: Record<string, string>;
 };

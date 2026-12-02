@@ -70,6 +70,7 @@ import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
 import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
+import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
 import { chapterReadingProgress } from './readingProgress';
 
@@ -336,16 +337,9 @@ export default function ReaderProvider({
   const [language, setLanguage] = useState<'en' | 'hi' | 'sa'>('hi');
   const voiceInstalled=Platform.OS!=='web' && modelRevision>=0 && modelInstalled(voiceSelections[language].model);
   const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
-  const [positionsByBook, setPositionsByBook] = useState<Record<string, Record<number, string>>>({});
-  const [lastByBook, setLastByBook] = useState<Record<string, string>>({});
+  const [progress] = useState(createReadingProgressCoordinator);
+  const {allPositions:positionsByBook,allLast:lastByBook} = useSyncExternalStore(progress.subscribe,progress.getSnapshot,progress.getSnapshot);
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
-  const positionRevision = useRef(new Map<string, number>());
-  const positionWrites = useRef<Promise<void>>(Promise.resolve());
-  const waitForPositionWrites = useCallback(() => positionWrites.current, []);
-  const queuePositionWrite = useCallback((work: () => Promise<void>) => {
-    positionWrites.current = positionWrites.current.then(work).catch(() => {});
-    return positionWrites.current;
-  }, []);
   const [editing, setEditing] = useState<string | null>(null);
   const activeSelection = useRef<{passageId:string; language:'en'|'hi'|'sa'; start:number; end:number; anchorStart:number; anchorEnd:number} | null>(null);
   const previousWordTap = useRef<Tap | null>(null);
@@ -374,9 +368,9 @@ export default function ReaderProvider({
       setNotes(Object.fromEntries(noteRows.map(row => [row.id,row.note])));
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
       const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
-      const {allPositions, allLast} = await createProgressStore(database).load();
-      setPositionsByBook(allPositions);
-      setLastByBook(allLast);
+      const loadedProgress = await createProgressStore(database).load();
+      progress.hydrate(loadedProgress);
+      const {allLast} = loadedProgress;
       setActiveBookId(selectedBook.id);
       const last = selectedBook.passages.indexOfId(allLast[selectedBook.id]);
       if (last >= 0) { currentIndex.current = last; setIndex(last); }
@@ -433,7 +427,7 @@ export default function ReaderProvider({
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t, createProgressStore, setColorTheme]);
+  })(); }, [t, createProgressStore, setColorTheme, progress]);
 
   const setting = saveAppSetting;
   const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
@@ -666,7 +660,7 @@ export default function ReaderProvider({
   const profileUserId = profile?.userId;
   const {readingSyncEnabled, setReadingSync} = useReadingPositionSync({
     db, ready, appActive, profileUserId, books, setting, createProgressStore,
-    waitForPositionWrites, queuePositionWrite, positionRevision, setLastByBook, setPositionsByBook,
+    progress,
   });
 
   const rememberPosition = useCallback((i: number) => {
@@ -679,12 +673,8 @@ export default function ReaderProvider({
     if (i !== previousIndex) { activeSelection.current = null; setSelectedWord(null); }
     previousWordTap.current = null;
     setIndex(i);
-    setPositionsByBook(current => ({...current, [book.id]: {...current[book.id], [passage.chapter]: passage.id}}));
-    setLastByBook(current => ({...current, [book.id]: passage.id}));
-    positionRevision.current.set(book.id, (positionRevision.current.get(book.id) ?? 0) + 1);
     const syncTimestamp = Date.now();
-    // Keep rapid swipes in order; both positions are saved in one atomic statement.
-    positionWrites.current = positionWrites.current.then(async () => {
+    void progress.saveLocal({bookId:book.id, chapter:passage.chapter, passageId:passage.id}, async () => {
       await createProgressStore(database).save(book.id, passage.chapter, passage.id);
       if (readingSyncEnabled && profileUserId && i !== previousIndex) {
         try {
@@ -693,7 +683,7 @@ export default function ReaderProvider({
         } catch { /* The offline position has already been saved. */ }
       }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, books, createProgressStore, setSelectedWord, setIndex, setPositionsByBook, setLastByBook, t, readingSyncEnabled, profileUserId]);
+  }, [activeBookId, books, createProgressStore, setSelectedWord, setIndex, progress, t, readingSyncEnabled, profileUserId]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
