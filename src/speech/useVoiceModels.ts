@@ -84,7 +84,7 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
     return result ?? 'cancelled';
   }, [runtimeAvailable, t, work, hindi, stopReadAloud]);
 
-  async function removeModel(model: VoiceModel) {
+  const removeModel = useCallback(async (model: VoiceModel) => {
     await work.maintain(async signal => {
       const inUse = () => work.isPreviewing(model) || Object.values(currentSelections.current).some(
         choice => choice.model === model || (model === 'paradee' && choice.model === 'kokoro'),
@@ -105,22 +105,19 @@ export function useVoiceModels({createVoiceSession, stopReadAloud, savePreferenc
         if (!signal.aborted) Alert.alert(t("Could not remove voice"), error instanceof Error ? error.message : t("Please try again."));
       }
     });
-  }
-
-  function updateVoiceSelections(next: VoiceSelections) {
+  }, [work, hindi, stopReadAloud, t]);
+  const updateVoiceSelections = useCallback((next: VoiceSelections) => {
     if (work.isBusy()) return;
     stopReadAloud();
     currentSelections.current = next;
     setSelections(next);
     savePreference('voice-selections', JSON.stringify(next));
-  }
-
-  function previewVoice(model: VoiceModel, language: SpeechLanguage, text: string, voiceId: string) {
+  }, [work, stopReadAloud, savePreference]);
+  const previewVoice = useCallback((model: VoiceModel, language: SpeechLanguage, text: string, voiceId: string) => {
     stopReadAloud();
     const {rate, expressiveness} = voiceSelections[language];
     return work.run(model, engine => engine.synthesize({text, language, voiceId, rate, expressiveness}));
-  }
-
+  }, [stopReadAloud, voiceSelections, work]);
   return {
     installed: modelInstalled,
     downloadBytes: modelDownloadBytes,

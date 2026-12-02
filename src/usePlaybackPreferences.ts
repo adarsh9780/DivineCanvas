@@ -44,43 +44,51 @@ export function usePlaybackPreferences(save: (key: string, value: string) => voi
     save('music-order', JSON.stringify(order));
   }, [save]);
 
+  const saveMusicExcluded = useCallback((excluded: string[]) => {
+    setMusicExcluded(excluded);
+    save('music-excluded', JSON.stringify(excluded));
+  }, [save]);
+  const selectCurrentMusic = useCallback((id: string) => {
+    setCurrentMusic(id);
+    save('music-current', id);
+  }, [save]);
+  const setAutoScrollSeconds = useCallback((value: number) => {
+    setPreferences(current => ({...current, autoScrollSeconds:value}));
+    save('auto-scroll-seconds', String(value));
+  }, [save]);
+  const setBackgroundReadingAudio = useCallback((value: boolean) => {
+    setPreferences(current => ({...current, backgroundReadingAudio:value}));
+    save('background-reading-audio', String(value));
+  }, [save]);
+  const setMusicDefaultEnabled = useCallback((value: boolean) => {
+    setPreferences(current => ({...current, musicDefaultEnabled:value}));
+    setMusicOverride(null);
+    save('music-enabled', String(value));
+  }, [save]);
+  const setMusicEverywhere = useCallback((value: boolean) => {
+    setPreferences(current => ({...current, musicEverywhere:value}));
+    setMusicOverride(null);
+    save('music-everywhere', String(value));
+  }, [save]);
+  const setMusicVolume = useCallback((value: number, persist = false) => {
+    setPreferences(current => current.musicVolume === value ? current : {...current, musicVolume:value});
+    if (persist) save('music-volume', String(value));
+  }, [save]);
+
   return {
     ...preferences,
     hydrate,
     musicOrder, musicExcluded, currentMusic, setCurrentMusic, saveMusicOrder,
-    saveMusicExcluded(excluded: string[]) {
-      setMusicExcluded(excluded);
-      save('music-excluded', JSON.stringify(excluded));
-    },
-    selectCurrentMusic(id: string) {
-      setCurrentMusic(id);
-      save('music-current', id);
-    },
+    saveMusicExcluded,
+    selectCurrentMusic,
     musicEnabled: musicOverride === null ? preferences.musicDefaultEnabled : musicOverride !== 'paused',
     playThroughoutApp: musicOverride === 'app' || preferences.musicEverywhere,
     setMusicOverride,
     setAutoScrollEnabled,
-    setAutoScrollSeconds(value: number) {
-      setPreferences(current => ({...current, autoScrollSeconds:value}));
-      save('auto-scroll-seconds', String(value));
-    },
-    setBackgroundReadingAudio(value: boolean) {
-      setPreferences(current => ({...current, backgroundReadingAudio:value}));
-      save('background-reading-audio', String(value));
-    },
-    setMusicDefaultEnabled(value: boolean) {
-      setPreferences(current => ({...current, musicDefaultEnabled:value}));
-      setMusicOverride(null);
-      save('music-enabled', String(value));
-    },
-    setMusicEverywhere(value: boolean) {
-      setPreferences(current => ({...current, musicEverywhere:value}));
-      setMusicOverride(null);
-      save('music-everywhere', String(value));
-    },
-    setMusicVolume(value: number, persist = false) {
-      setPreferences(current => current.musicVolume === value ? current : {...current, musicVolume:value});
-      if (persist) save('music-volume', String(value));
-    },
+    setAutoScrollSeconds,
+    setBackgroundReadingAudio,
+    setMusicDefaultEnabled,
+    setMusicEverywhere,
+    setMusicVolume,
   };
 }
