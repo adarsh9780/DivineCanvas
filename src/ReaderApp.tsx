@@ -1,6 +1,6 @@
 import { downloadProgressLabel, transferFraction } from './downloadProgress';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, VirtualizedList, Image, LayoutAnimation, NativeModules, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, LayoutAnimation, NativeModules, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
 import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
@@ -9,7 +9,6 @@ import { useMusicPlayback } from './useMusicPlayback';
 import { useNarrationTransport } from './useNarrationTransport';
 import { useNarrationEvents } from './useNarrationEvents';
 import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
-import * as Haptics from 'expo-haptics';
 import * as Network from 'expo-network';
 import { needsCellularConfirmation, networkOffline, type VoiceDownloadResult } from './speech/voiceDownloadState';
 import * as Clipboard from 'expo-clipboard';
@@ -46,12 +45,14 @@ import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
-import { isDoubleTap, selectedLookupWord, selectionRange, type Tap, type TextSegment } from './lookupGesture';
+import { selectedLookupWord } from './lookupGesture';
+import { useReaderInteractions } from './useReaderInteractions';
 import { useAppLanguage } from './AppLanguage';
 import { PassageBody } from './PassageBody';
 import type { BooksScreenProps } from './BooksScreen';
 import { ReaderHeaderContext, type ReaderHeaderState } from './ReaderHeader';
 import { ReaderWalkthroughSheet } from './ReaderWalkthroughSheet';
+import { ReaderViewportContext, type ReaderViewportState, type ScrollToPassage } from './ReaderViewport';
 import { ReaderPassageText } from './ReaderPassageText';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookText } from './useBookText';
@@ -61,6 +62,7 @@ import { offlineBookRepository } from './bookDownloads';
 import type { BookRepository } from './bookRepository';
 import type { BookEdition } from './bookCatalog';
 import { catalogBook, GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
+import { useBooksSession } from './BooksSession';
 import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
 import { chapterReadingProgress } from './readingProgress';
@@ -114,7 +116,8 @@ export default function ReaderProvider({
   const insets = useSafeAreaInsets();
   const { height, width, fontScale } = useWindowDimensions();
 
-  const list = useRef<InstanceType<typeof VirtualizedList>>(null);
+  const scrollToPassage = useRef<ScrollToPassage | null>(null);
+  const attachScroll = useCallback((scroll:ScrollToPassage | null) => {scrollToPassage.current=scroll;}, []);
   const pendingChapterJump = useRef<number|null>(null);
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
@@ -185,26 +188,14 @@ export default function ReaderProvider({
   const [immersive, setImmersive] = useState(false);
   const [defaultImmersive, setDefaultImmersive] = useState(false);
   function changeImmersive(value:boolean) {if (value===immersive) return; LayoutAnimation.easeInEaseOut(); setImmersive(value);}
-  const [pinching, setPinching] = useState(false);
-  const pinch = useRef<{distance:number; triggered:boolean}|null>(null);
-  function pinchDistance(event:GestureResponderEvent) {const touches=event.nativeEvent.touches; return touches.length===2 ? Math.hypot(touches[0].pageX-touches[1].pageX,touches[0].pageY-touches[1].pageY) : null;}
-  function startPinch(event:GestureResponderEvent) {
-    if (screen!=='read' || !isBooksActive || readerMenuOpen || dictionaryWord!==null) return;
-    const distance=pinchDistance(event); if (distance===null || distance<20) return;
-    pinch.current={distance,triggered:false}; setPinching(true); touchStart.current=null;
-  }
-  function movePinch(event:GestureResponderEvent) {
-    const gesture=pinch.current, distance=pinchDistance(event);
-    if (!gesture || gesture.triggered || distance===null) return;
-    if (distance-gesture.distance > Math.max(35,gesture.distance*0.25)) {gesture.triggered=true; changeImmersive(true);}
-    else if (gesture.distance-distance > Math.max(35,gesture.distance*0.25)) {gesture.triggered=true; changeImmersive(false);}
-  }
-  function finishPinch(event:GestureResponderEvent) {if (event.nativeEvent.touches.length<2) {pinch.current=null; setPinching(false);}}
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
   const savedFromReaderMenu = useRef(false);
   const activateBookScreen = useCallback((next:Screen) => {setScreen(next); if (next === 'books') setImmersive(false); if (next === 'read' && savedFromReaderMenu.current) {savedFromReaderMenu.current=false; setReaderMenuOpen(true);}}, [setScreen, setImmersive, setReaderMenuOpen]);
-  const [activeBookId, setActiveBookId] = useState(GITA_BOOK_ID);
+  const session = useBooksSession();
+  const reading = useSyncExternalStore(session.subscribe,session.getSnapshot,session.getSnapshot);
+  const {bookId:activeBookId,language} = reading;
+  const index = reading.previewPosition ?? reading.position;
   const activeBook = books.find(book => book.id === activeBookId) ?? books[0];
   const {passages, chapters} = activeBook;
   // The selected pool and uploaded photos are shared by all books.
@@ -218,7 +209,6 @@ export default function ReaderProvider({
   const [narrationOwnsControls, setNarrationOwnsControls] = useState(false);
   const [remoteReadingPaused, setRemoteReadingPaused] = useState(false);
 
-  const currentIndex = useRef(0);
   const [touchingReader, setTouchingReader] = useState(false);
   const [chapterScrubbing,setChapterScrubbing] = useState(false);
   const [scrollingPassages,setScrollingPassages] = useState(false);
@@ -302,7 +292,6 @@ export default function ReaderProvider({
   const [saved, setSaved] = useState<Saved>({});
   const [notes, setNotes] = useState<Record<string,string>>({});
   const pendingLikes = useRef(new Set<string>());
-  const [index, setIndex] = useState(0);
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const {readText, duringChange, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
     useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
@@ -319,27 +308,21 @@ export default function ReaderProvider({
     const timer=setTimeout(() => setWalkthroughSheetOpen(true), 700);
     return () => clearTimeout(timer);
   },[walkthroughVisible,walkthroughSeen,screen,pathname,textReady]);
-  const [language, setLanguage] = useState<'en' | 'hi' | 'sa'>('hi');
   const voiceInstalled=Platform.OS!=='web' && modelRevision>=0 && modelInstalled(voiceSelections[language].model);
   const voiceSelectionKey=JSON.stringify(voiceSelections[language]);
   const [progress] = useState(createReadingProgressCoordinator);
   const {allPositions:positionsByBook,allLast:lastByBook} = useSyncExternalStore(progress.subscribe,progress.getSnapshot,progress.getSnapshot);
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
   const [editing, setEditing] = useState<string | null>(null);
-  const activeSelection = useRef<{passageId:string; language:'en'|'hi'|'sa'; start:number; end:number; anchorStart:number; anchorEnd:number} | null>(null);
-  const previousWordTap = useRef<Tap | null>(null);
-  const passageTapStart = useRef<{x:number;y:number;time:number;passageId:string}|null>(null);
-  const ignorePassageTap = useRef(false);
-  const pendingLanguageTap = useRef<{tap:Tap; timer:ReturnType<typeof setTimeout>}|null>(null);
-  useEffect(() => () => {
-    if (pendingLanguageTap.current) clearTimeout(pendingLanguageTap.current.timer);
-    pendingLanguageTap.current=null;
-    passageTapStart.current=null;
-    ignorePassageTap.current=false;
-  }, [screen, index, language, activeBookId, isBooksActive]);
-  const protectSelectionUntil = useRef(0);
-  const touchStart = useRef<{x:number; y:number; time:number; selection:NonNullable<typeof activeSelection.current>} | null>(null);
-  const [selectedWord, setSelectedWord] = useState<typeof activeSelection.current>(null);
+  const {pinching, selectedWord, clearSelection, resetWordTap, protectSelection, selectPassageWord,
+    copySelection, cancelPendingLanguageTap, suppressPassageTap, passageTouches, surfaceTouches} = useReaderInteractions({
+    enabled:screen==='read' && isBooksActive && !readerMenuOpen && dictionaryWord===null,
+    languageTapEnabled:!webAudioMenuOpen,
+    bookId:activeBookId, position:index, language, t, showWord, changeImmersive,
+    switchReadingLanguage:() => switchReadingLanguage(),
+    onInteractionStart:() => setTouchingReader(true),
+    onInteractionEnd:() => {setTouchingReader(false); setInteractionCount(count => count + 1);},
+  });
   const [readerHeight, setReaderHeight] = useState(Math.max(200, height - 180));
 
   useEffect(() => { (async () => {
@@ -356,12 +339,10 @@ export default function ReaderProvider({
       const loadedProgress = await createProgressStore(database).load();
       progress.hydrate(loadedProgress);
       const {allLast} = loadedProgress;
-      setActiveBookId(selectedBook.id);
-      const last = selectedBook.passages.indexOfId(allLast[selectedBook.id]);
-      if (last >= 0) { currentIndex.current = last; setIndex(last); }
       const lang = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'language'");
-      if (lang?.value === 'en' || lang?.value === 'hi' || lang?.value === 'sa') setLanguage(selectedBook.languages.includes(lang.value) ? lang.value : selectedBook.languages[0]);
-      else if (!selectedBook.languages.includes('hi')) setLanguage(selectedBook.languages[0]);
+      const savedLanguage = lang?.value;
+      session.openBook(selectedBook,allLast[selectedBook.id],
+        savedLanguage === 'en' || savedLanguage === 'hi' || savedLanguage === 'sa' ? savedLanguage : 'hi');
       const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'books-sync-banner-dismissed', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
       const values = Object.fromEntries(appearanceRows.map(row => [row.key, row.value]));
       setVoiceSelections(parseVoiceSelections(values['voice-selections']));
@@ -412,7 +393,7 @@ export default function ReaderProvider({
       }
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t, createProgressStore, setColorTheme, progress]);
+  })(); }, [t, createProgressStore, setColorTheme, progress, session]);
 
   const setting = saveAppSetting;
   const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
@@ -651,13 +632,12 @@ export default function ReaderProvider({
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
     const passage = book.passages.at(i);
     const database = db.current;
-    if (!passage || !database) return;
-    const previousIndex = currentIndex.current;
+    if (!passage || !database || session.getSnapshot().bookId !== book.id) return;
+    const previousIndex = session.getPosition();
     if (!fromNarration && previousIndex !== i) narrationNavigationRevision.current++;
-    currentIndex.current = i;
-    if (i !== previousIndex) { activeSelection.current = null; setSelectedWord(null); }
-    previousWordTap.current = null;
-    setIndex(i);
+    if (i !== previousIndex) { clearSelection(); }
+    resetWordTap();
+    session.jumpToPassage(book,passage.id);
     const syncTimestamp = Date.now();
     void progress.saveLocal({bookId:book.id, chapter:passage.chapter, passageId:passage.id}, async () => {
       await createProgressStore(database).save(book.id, passage.chapter, passage.id);
@@ -668,7 +648,7 @@ export default function ReaderProvider({
         } catch { /* The offline position has already been saved. */ }
       }
     }).catch(() => Alert.alert(t("Reading position could not be saved"), t("Please try opening this passage again.")));
-  }, [activeBookId, books, createProgressStore, setSelectedWord, setIndex, progress, t, readingSyncEnabled, profileUserId]);
+  }, [activeBookId, books, createProgressStore, clearSelection, resetWordTap, session, progress, t, readingSyncEnabled, profileUserId]);
   async function sharePassage(passage: Passage) {
     if (sharing.current) return;
     const view = readerView.current;
@@ -687,36 +667,6 @@ export default function ReaderProvider({
     }
   }
   function openBookInfo(book:Book) { setBookInfo(book); router.push('/book-info'); }
-  function selectPassageWord(passage: Passage, segment: TextSegment, x: number, y: number, time: number) {
-    protectSelectionUntil.current = time + 500;
-    const nextTap = {time, x, y, passageId:`${passage.id}:${segment.start}`};
-    const doubled = isDoubleTap(previousWordTap.current, nextTap);
-    previousWordTap.current = doubled ? null : nextTap;
-    const previous = activeSelection.current;
-    if (doubled) {
-      const next = {passageId:passage.id, language, start:segment.start, end:segment.end, anchorStart:segment.start, anchorEnd:segment.end};
-      activeSelection.current = next;
-      setSelectedWord(next);
-      void Haptics.selectionAsync().catch(() => {});
-      const word = selectedLookupWord(passage[language], segment.start, segment.end);
-      if (word) void showWord(word, language);
-    } else if (previous?.passageId === passage.id && previous.language === language) {
-      const next = {...previous, ...selectionRange(previous.anchorStart, previous.anchorEnd, segment.start, segment.end)};
-      activeSelection.current = next;
-      setSelectedWord(next);
-    }
-  }
-  async function copySelection(passage: Passage, time: number) {
-    const selection = activeSelection.current;
-    if (!selection || selection.passageId !== passage.id) return;
-    protectSelectionUntil.current = time + 500;
-    try {
-      const copied = await Clipboard.setStringAsync(passage[selection.language].slice(selection.start, selection.end));
-      if (copied === false) throw new Error('Clipboard unavailable');
-      activeSelection.current = null;
-      setSelectedWord(null);
-    } catch { Alert.alert(t("Could not copy text"), t("Please try again.")); }
-  }
   const narrationMetadata = useCallback((position: number) => {
     const passage = passages.at(position);
     if (!passage) return {title:t(activeBook.title), artist:'DivineCanvas'};
@@ -727,7 +677,7 @@ export default function ReaderProvider({
   }, [passages, activeBookId, activeBook.title, t]);
 
   const {clearNarrationControls, prepareNarrationPlayback} = useNarrationTransport({
-    narrationPlayer, narrationQueue, readAloudRef, currentIndex, narrationMetadata,
+    narrationPlayer, narrationQueue, readAloudRef, getPosition:session.getPosition, narrationMetadata,
     setNarrationOwnsControls, setRemoteReadingPaused,
   });
 
@@ -874,7 +824,7 @@ export default function ReaderProvider({
   const applyNarrationPosition = useCallback((position: number) => {
     // Save the position even when the screen is locked.
     rememberPosition(position,true);
-    if (AppState.currentState === 'active') list.current?.scrollToIndex({index:position, animated:false});
+    if (AppState.currentState === 'active') scrollToPassage.current?.(position,false);
   }, [rememberPosition]);
   const narrationFailed = useCallback((error: unknown) => {
     stopReadAloud();
@@ -898,10 +848,10 @@ export default function ReaderProvider({
   useEffect(() => {
     if (!appActive || !readingOpen) return;
     const frame = requestAnimationFrame(() => {
-      if (narrationQueue.current) list.current?.scrollToIndex({ index: currentIndex.current, animated: false });
+      if (narrationQueue.current) scrollToPassage.current?.(session.getPosition(),false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [appActive, readingOpen, narrationQueue]);
+  }, [appActive, readingOpen, narrationQueue, session]);
 
   function toggleReadAloud(value: boolean) {
     if (value) setNarrationError(false);
@@ -959,8 +909,8 @@ export default function ReaderProvider({
 
   const advanceContinuation = useCallback(() => continuationNavigator.current?.advance(), []);
   const advancePassage = useCallback((position: number) => {
-    if (!list.current) return;
-    list.current.scrollToIndex({index:position, animated:true});
+    if (!scrollToPassage.current) return;
+    scrollToPassage.current(position,true);
     rememberPosition(position);
   }, [rememberPosition]);
   const autoScrollFinished = index >= passages.length - 1 && !continuationPending;
@@ -983,8 +933,8 @@ export default function ReaderProvider({
     if (!isBooksActive || pendingChapterJump.current===null) return;
     const target=pendingChapterJump.current;
     const frame=requestAnimationFrame(() => {
-      if (!list.current) return;
-      list.current.scrollToIndex({index:target,animated:false});
+      if (!scrollToPassage.current) return;
+      scrollToPassage.current(target,false);
       pendingChapterJump.current=null;
     });
     return () => cancelAnimationFrame(frame);
@@ -993,19 +943,12 @@ export default function ReaderProvider({
     if (!justDownloaded && bookDownload?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
-    const resume = book.passages.indexOfId(lastByBook[book.id]);
-    const next = Math.max(0, resume);
-    currentIndex.current = next;
-    activeSelection.current = null;
-    setSelectedWord(null);
-    setActiveBookId(book.id);
-    if (!book.languages.includes(language)) setLanguage(book.languages[0]);
-    setIndex(next);
+    const {position:next,language:targetLanguage} = session.openBook(book,lastByBook[book.id]);
+    clearSelection();
     setImmersive(defaultImmersive);
     setScreen('read');
     if (startReading) {
       router.navigate('/reader');
-      const targetLanguage=book.languages.includes(language)?language:book.languages[0];
       if (runtimeAvailable && modelInstalled(voiceSelections[targetLanguage].model)) {
         if (autoScrollEnabled) {
           setAutoScrollEnabled(false);
@@ -1083,10 +1026,6 @@ export default function ReaderProvider({
   const useBookImages = background === 'images';
   const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages.at(index)?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
   const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
-  const cancelPendingLanguageTap = useCallback(() => {
-    if (pendingLanguageTap.current) clearTimeout(pendingLanguageTap.current.timer);
-    pendingLanguageTap.current=null;
-  }, []);
   const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
   const toggleReadingMusic = useCallback(() => {
     cancelPendingLanguageTap();
@@ -1128,12 +1067,11 @@ export default function ReaderProvider({
 
   function switchReadingLanguage() {
     cancelPendingLanguageTap();
-    activeSelection.current=null;
-    setSelectedWord(null);
-    previousWordTap.current=null;
+    clearSelection();
+    resetWordTap();
     const next=activeBook.languages[(activeBook.languages.indexOf(language)+1)%activeBook.languages.length];
     if (next !== language) narrationNavigationRevision.current++;
-    setLanguage(next);
+    session.setLanguage(next);
     void setting('language',next);
   }
   function toggleReaderNarration() {
@@ -1145,23 +1083,6 @@ export default function ReaderProvider({
       ]);
     } else if (readAloudRef.current) pauseReadAloud();
     else toggleReadAloud(true);
-  }
-  function handlePassageTap(event:GestureResponderEvent, passageId:string, timestamp:number) {
-    const start=passageTapStart.current;
-    passageTapStart.current=null;
-    if (!start || start.passageId!==passageId || timestamp-start.time>350 || Math.hypot(event.nativeEvent.pageX-start.x,event.nativeEvent.pageY-start.y)>12 || activeSelection.current || pinch.current) return;
-    const tap={time:timestamp,x:event.nativeEvent.pageX,y:event.nativeEvent.pageY,passageId};
-    const pending=pendingLanguageTap.current;
-    if (pending) {
-      clearTimeout(pending.timer);
-      pendingLanguageTap.current=null;
-      if (isDoubleTap(pending.tap,tap)) return;
-    }
-    const timer=setTimeout(() => {
-      pendingLanguageTap.current=null;
-      if (!activeSelection.current) switchReadingLanguage();
-    }, 370);
-    pendingLanguageTap.current={tap,timer};
   }
   // Reserve the native back button, chapter button, header margins and a 16-point gap.
   const compactReaderControls=width-insets.left-insets.right < 48+44+languageControlWidth+44*3+8*3+32+16;
@@ -1249,30 +1170,49 @@ export default function ReaderProvider({
       return {key:passage.id, title:(savedText[passage.id]?.[language] ?? passage[language]) || passage.label,
         detail:notes[passage.id] || passage.label, idx};
     });
+  function previewChapterPosition(target:number) {
+    if (target !== index) narrationNavigationRevision.current++;
+    scrollToPassage.current?.(target,false);
+    session.previewPosition(target);
+  }
+  function selectChapterPosition(target:number) {
+    rememberPosition(target);
+    requestAnimationFrame(() => scrollToPassage.current?.(target,false));
+  }
+  const viewport: ReaderViewportState = {
+    attachScroll, passages, viewportKey:`${activeBook.id}-${readerHeight}-${width}`, pageHeight:readerHeight,
+    scrollEnabled:sharingId === null && !pinching && !chapterScrubbing, textWindow,
+    scrolling:setScrollingPassages, commitPosition:rememberPosition,
+    renderPassage:({item:metadata, index:rowIndex}:{item:Passage;index:number}) => { const loaded = windowRows[rowIndex] ? {...metadata,...windowRows[rowIndex]} : metadata; const item = loaded; const loading = !windowRows[rowIndex]; return <View {...passageTouches(item.id,rowIndex===index)} style={[styles.page, useBookImages && styles.transparentPage, {height: readerHeight,paddingTop:immersive ? Math.max(24,insets.top+12) : 24,paddingBottom:Math.max(24,insets.bottom+12)}]}>
+        {loading && <View style={{position:'absolute',alignSelf:'center',top:'45%'}}>{bookTextError ? <Text style={{color:colors.muted}}>{t("Could not load this passage. Please reopen the book.")}</Text> : <ActivityIndicator color={colors.accent}/>}</View>}
+
+        <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
+          renderText={(chunk, offset, size) => <ReaderPassageText accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}
+            chunk={chunk} offset={offset} interactive={rowIndex===index}
+            selection={selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined}
+            highlight={{background:colors.accent, foreground:colors.onAccent}}
+            onSelectWord={(segment, x, y) => selectPassageWord(item, segment, x, y, Date.now())}/>}
+          renderTools={() => selectedWord?.passageId === item.id && selectedWord.language === language && sharingId !== item.id && <View style={styles.selectionTools}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("Copy selected text")} onPress={() => void copySelection(item, Date.now())} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Copy")}</Text></Pressable>
+            {selectedLookupWord(item[language], selectedWord.start, selectedWord.end) && <Pressable accessibilityRole="button" onPress={() => {protectSelection(); const word = selectedLookupWord(item[language], selectedWord.start, selectedWord.end); if (word) void showWord(word, language);}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Look up")}</Text></Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel={t("Clear selection")} onPress={() => {clearSelection();}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Done")}</Text></Pressable>
+            <Text style={styles.selectionHint}>{t("Tap another word to extend")}</Text>
+          </View>} />
+        {!immersive && <ReaderBottomArea paddingBottom={Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16)}><View style={styles.pageBottom}><View pointerEvents={scrollingPassages || chapterScrubbing ? 'none' : 'auto'} accessibilityElementsHidden={scrollingPassages || chapterScrubbing} importantForAccessibility={scrollingPassages || chapterScrubbing ? 'no-hide-descendants' : 'auto'} onTouchStart={suppressPassageTap} style={[styles.actions,{marginBottom:72},(sharingId === item.id || scrollingPassages || chapterScrubbing) && styles.hiddenActions]}><Pressable accessibilityRole="button" accessibilityLabel={Object.hasOwn(saved,item.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike verse') : (appLanguage==='hi'?'पसंद करें':'Like verse')} accessibilityState={{selected:Object.hasOwn(saved,item.id)}} onPress={() => void toggle(item)} style={styles.action}><Svg width={22} height={22} viewBox="0 0 24 24" fill={Object.hasOwn(saved,item.id)?colors.accent:'none'} stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></Svg></Pressable><Pressable accessibilityRole="button" accessibilityLabel={notes[item.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')} onPress={() => openNote(item.id)} style={styles.action}><SymbolView name={{ios:notes[item.id]?'bubble.left.fill':'bubble.left',android:notes[item.id]?'chat_bubble':'chat_bubble_outline',web:notes[item.id]?'chat_bubble':'chat_bubble_outline'}} tintColor={colors.accent} size={22}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("Share passage image")} accessibilityState={{busy:sharingId===item.id}} disabled={sharingId!==null || loading} onPress={() => void sharePassage(item)} style={styles.action}><SymbolView name={{ios:'paperplane',android:'send',web:'send'}} tintColor={colors.accent} size={22}/></Pressable></View></View></ReaderBottomArea>}
+      </View>; },
+    chapterControl:!immersive && (() => {
+        const item=passages.at(index);
+        if (!item) return null;
+        const bounds=passages.chapterRange(item.chapter);
+        if (!bounds) return null;
+        const {first,count}=bounds;
+        const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
+        const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
+        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); clearSelection(); resetWordTap();} setChapterScrubbing(active);}} onPreview={position => previewChapterPosition(first+position)} onSelect={position => selectChapterPosition(first+position)}/>;
+      })(),
+  };
   const renderBookScreen = (view:Screen, content?:React.ReactNode) => <SafeAreaView style={styles.root} edges={view === 'read' ? ['left','right'] : undefined}
-    onTouchStartCapture={startPinch}
-    onTouchMoveCapture={movePinch}
-    onTouchEndCapture={finishPinch}
-    onTouchCancelCapture={finishPinch}
-    onTouchCancel={() => {setTouchingReader(false); setInteractionCount(count => count + 1);}}
-    onTouchStart={event => {
-      setTouchingReader(true);
-      const selection = activeSelection.current;
-      touchStart.current = event.nativeEvent.touches.length===1 && selection && view === 'read' && isBooksActive && !readerMenuOpen && dictionaryWord === null ? {x:event.nativeEvent.pageX,y:event.nativeEvent.pageY,time:Date.now(),selection} : null;
-    }}
-    onTouchEnd={event => {
-      setTouchingReader(false);
-      setInteractionCount(count => count + 1);
-      const start = touchStart.current;
-      touchStart.current = null;
-      if (!start || Date.now() - start.time > 350 || Math.hypot(event.nativeEvent.pageX - start.x, event.nativeEvent.pageY - start.y) > 12) return;
-      // Let word and toolbar presses protect their selection before clearing an outside tap.
-      setTimeout(() => {
-        if (Date.now() < protectSelectionUntil.current || activeSelection.current !== start.selection) return;
-        activeSelection.current = null;
-        setSelectedWord(null);
-      }, 0);
-    }}>{view === screen && <StatusBar animated hidden={view === 'read' && immersive} style={colors.dark ? "light" : "dark"} />}
+    {...(view === 'read' ? surfaceTouches : undefined)}>{view === screen && <StatusBar animated hidden={view === 'read' && immersive} style={colors.dark ? "light" : "dark"} />}
     {!(view === 'read' && immersive) && voiceDownload !== null && <View accessibilityRole="progressbar" accessibilityLabel={t("Downloading reading voice")} accessibilityValue={{min:0,max:100,now:Math.round(voiceDownload*100)}} style={styles.downloadBanner}><ActivityIndicator color={colors.accent}/><Text style={styles.downloadBannerText}>{downloadProgressLabel(voiceDownload,appLanguage==='hi')}</Text><Pressable accessibilityRole="button" onPress={cancelVoiceDownload}><Text style={styles.downloadCancel}>{t("Cancel")}</Text></Pressable></View>}
     {!(view === 'read' && immersive) && dictionaryDownload !== null && dictionaryWord === null && <View accessibilityRole="progressbar" accessibilityLabel={t("Downloading English dictionary")} accessibilityValue={{min:0,max:100,now:Math.round(dictionaryDownload*100)}} style={styles.downloadBanner}><ActivityIndicator color={colors.accent}/><Text style={styles.downloadBannerText}>{t("Downloading dictionary ·")} {Math.round(dictionaryDownload*100)}%</Text></View>}
     <>
@@ -1285,32 +1225,7 @@ export default function ReaderProvider({
         {imageFilters.length > 0 && <FilterImage key={`${width}-${readerHeight}`} source={currentBackground?.source} style={styles.filteredBackgroundImage} resizeMode="cover" filters={imageFilters}/>}
         <View style={styles.backgroundScrim}/>
       </View>}
-      {view === 'read' ? <><VirtualizedList key={`${activeBook.id}-${readerHeight}-${width}`} ref={list} data={passages} getItemCount={source => source.length} getItem={(source, position) => source.at(position)!} extraData={textWindow} initialScrollIndex={index} getItemLayout={(_, i) => ({length: readerHeight, offset: readerHeight * i, index: i})} pagingEnabled scrollEnabled={sharingId === null && !pinching && !chapterScrubbing} showsVerticalScrollIndicator={false} keyExtractor={p => p.id} onScrollBeginDrag={() => setScrollingPassages(true)} onScrollEndDrag={() => setScrollingPassages(false)} onMomentumScrollBegin={() => setScrollingPassages(true)} onMomentumScrollEnd={e => { setScrollingPassages(false); const next = Math.max(0, Math.min(passages.length - 1, Math.round(e.nativeEvent.contentOffset.y / readerHeight))); rememberPosition(next); }} renderItem={({item:metadata, index:rowIndex}:{item:Passage;index:number}) => { const loaded = windowRows[rowIndex] ? {...metadata,...windowRows[rowIndex]} : metadata; const item = loaded; const loading = !windowRows[rowIndex]; return <View onTouchStart={event => {passageTapStart.current=screen==='read' && isBooksActive && rowIndex===index && !ignorePassageTap.current && event.nativeEvent.touches.length===1 && !activeSelection.current && !readerMenuOpen && !webAudioMenuOpen && dictionaryWord===null ? {x:event.nativeEvent.pageX,y:event.nativeEvent.pageY,time:Date.now(),passageId:item.id} : null;}} onTouchEnd={event => {handlePassageTap(event,item.id,Date.now()); ignorePassageTap.current=false;}} onTouchCancel={() => {passageTapStart.current=null; ignorePassageTap.current=false;}} style={[styles.page, useBookImages && styles.transparentPage, {height: readerHeight,paddingTop:immersive ? Math.max(24,insets.top+12) : 24,paddingBottom:Math.max(24,insets.bottom+12)}]}>
-        {loading && <View style={{position:'absolute',alignSelf:'center',top:'45%'}}>{bookTextError ? <Text style={{color:colors.muted}}>{t("Could not load this passage. Please reopen the book.")}</Text> : <ActivityIndicator color={colors.accent}/>}</View>}
-
-        <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
-          renderText={(chunk, offset, size) => <ReaderPassageText accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}
-            chunk={chunk} offset={offset} interactive={rowIndex===index}
-            selection={selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined}
-            highlight={{background:colors.accent, foreground:colors.onAccent}}
-            onSelectWord={(segment, x, y) => selectPassageWord(item, segment, x, y, Date.now())}/>}
-          renderTools={() => selectedWord?.passageId === item.id && selectedWord.language === language && sharingId !== item.id && <View style={styles.selectionTools}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t("Copy selected text")} onPress={() => void copySelection(item, Date.now())} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Copy")}</Text></Pressable>
-            {selectedLookupWord(item[language], selectedWord.start, selectedWord.end) && <Pressable accessibilityRole="button" onPress={() => {protectSelectionUntil.current = Date.now() + 500; const word = selectedLookupWord(item[language], selectedWord.start, selectedWord.end); if (word) void showWord(word, language);}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Look up")}</Text></Pressable>}
-            <Pressable accessibilityRole="button" accessibilityLabel={t("Clear selection")} onPress={() => {activeSelection.current = null; setSelectedWord(null);}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Done")}</Text></Pressable>
-            <Text style={styles.selectionHint}>{t("Tap another word to extend")}</Text>
-          </View>} />
-        {!immersive && <ReaderBottomArea paddingBottom={Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16)}><View style={styles.pageBottom}><View pointerEvents={scrollingPassages || chapterScrubbing ? 'none' : 'auto'} accessibilityElementsHidden={scrollingPassages || chapterScrubbing} importantForAccessibility={scrollingPassages || chapterScrubbing ? 'no-hide-descendants' : 'auto'} onTouchStart={() => {ignorePassageTap.current=true; cancelPendingLanguageTap();}} style={[styles.actions,{marginBottom:72},(sharingId === item.id || scrollingPassages || chapterScrubbing) && styles.hiddenActions]}><Pressable accessibilityRole="button" accessibilityLabel={Object.hasOwn(saved,item.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike verse') : (appLanguage==='hi'?'पसंद करें':'Like verse')} accessibilityState={{selected:Object.hasOwn(saved,item.id)}} onPress={() => void toggle(item)} style={styles.action}><Svg width={22} height={22} viewBox="0 0 24 24" fill={Object.hasOwn(saved,item.id)?colors.accent:'none'} stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></Svg></Pressable><Pressable accessibilityRole="button" accessibilityLabel={notes[item.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')} onPress={() => openNote(item.id)} style={styles.action}><SymbolView name={{ios:notes[item.id]?'bubble.left.fill':'bubble.left',android:notes[item.id]?'chat_bubble':'chat_bubble_outline',web:notes[item.id]?'chat_bubble':'chat_bubble_outline'}} tintColor={colors.accent} size={22}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("Share passage image")} accessibilityState={{busy:sharingId===item.id}} disabled={sharingId!==null || loading} onPress={() => void sharePassage(item)} style={styles.action}><SymbolView name={{ios:'paperplane',android:'send',web:'send'}} tintColor={colors.accent} size={22}/></Pressable></View></View></ReaderBottomArea>}
-      </View>; }}/>{!immersive && (() => {
-        const item=passages.at(index);
-        if (!item) return null;
-        const bounds=passages.chapterRange(item.chapter);
-        if (!bounds) return null;
-        const {first,count}=bounds;
-        const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
-        const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
-        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; if (target !== index) narrationNavigationRevision.current++; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
-      })()}</>  : content}
+      {content}
     </View>
     </>
     <ReaderWalkthroughSheet colors={colors}
@@ -1347,7 +1262,7 @@ export default function ReaderProvider({
       </View>
     </View>}
   </SafeAreaView>;
-  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ProfileStateContext.Provider value={profileState}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},colorTheme,
+  return <TabStateContext.Provider value={tabStore}><MusicControlContext.Provider value={musicControlState}><ReaderHeaderContext.Provider value={headerState}><ProfileStateContext.Provider value={profileState}><ReaderViewportContext.Provider value={viewport}><ReaderSectionsContext.Provider value={{booksScreen,renderBookScreen,activateBookScreen,immersive,chapterScrubbing,chapters:{items:chapterItems,onSelect:selectChapter},saved:{items:savedItems,onSelect:jump},colorTheme,
       bookInformation:{bookInfo,busy:bookDownload!==null,
         removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
         onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);}},
@@ -1355,7 +1270,7 @@ export default function ReaderProvider({
         downloadLabel:freedStorage(englishDictionary?.downloadBytes ?? 0),
         onDownload:() => {if (dictionaryWord) void showWord(dictionaryWord,dictionaryLanguage,true);}},
       clearBookInfo:() => setBookInfo(null),clearDictionary,noteEditor:editing === null ? null : {id:editing,initial:notes[editing] ?? '',save:saveNote,close:() => setEditing(null)}}}>{children}
-  </ReaderSectionsContext.Provider></ProfileStateContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
+  </ReaderSectionsContext.Provider></ReaderViewportContext.Provider></ProfileStateContext.Provider></ReaderHeaderContext.Provider></MusicControlContext.Provider></TabStateContext.Provider>;
 }
 const syncBannerStyles = StyleSheet.create({
   panel: {padding:16, paddingBottom:8, marginBottom:12, borderRadius:16, borderWidth:StyleSheet.hairlineWidth},

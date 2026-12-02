@@ -8,14 +8,14 @@ type Options = {
   narrationPlayer: AudioPlaylist;
   narrationQueue: Source<{queue: PassageAudioQueue} | null>;
   readAloudRef: Source<boolean>;
-  currentIndex: Source<number>;
+  getPosition():number;
   narrationMetadata(position: number): Parameters<AudioPlaylist['setActiveForLockScreen']>[1];
   setNarrationOwnsControls(value: boolean): void;
   setRemoteReadingPaused(value: boolean): void;
 };
 
 export function useNarrationTransport({
-  narrationPlayer, narrationQueue, readAloudRef, currentIndex, narrationMetadata,
+  narrationPlayer, narrationQueue, readAloudRef, getPosition, narrationMetadata,
   setNarrationOwnsControls, setRemoteReadingPaused,
 }: Options) {
   const clearNarrationControls = useCallback(() => {
@@ -33,14 +33,14 @@ export function useNarrationTransport({
     const state = AppState.currentState;
     if (!background && state != null && state !== 'active') return false;
     if (background) {
-      narrationPlayer.setActiveForLockScreen(true, narrationMetadata(currentIndex.current), {
+      narrationPlayer.setActiveForLockScreen(true, narrationMetadata(getPosition()), {
         showPreviousTrack: true,
         showNextTrack: true,
       });
       setNarrationOwnsControls(true);
     }
     return true;
-  }, [narrationPlayer, narrationMetadata, setNarrationOwnsControls, currentIndex, narrationQueue, readAloudRef]);
+  }, [narrationPlayer, narrationMetadata, setNarrationOwnsControls, getPosition, narrationQueue, readAloudRef]);
 
   return {clearNarrationControls, prepareNarrationPlayback};
 }
