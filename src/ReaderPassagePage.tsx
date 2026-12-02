@@ -52,9 +52,8 @@ export function ReaderPassagePage({
   suppressPassageTap, showWord, changeImmersive, toggle, openNote, sharePassage,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const {appLanguage, t} = useAppLanguage();
+  const {t} = useAppLanguage();
   const styles = useMemo(() => createPageStyles(colors), [colors]);
-  const hindi = appLanguage === 'hi';
   const topPadding = immersive ? Math.max(24,insets.top+12) : 24;
   const selection = selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined;
   const lookupWord = selection ? selectedLookupWord(item[language], selection.start, selection.end) : '';
@@ -82,8 +81,8 @@ export function ReaderPassagePage({
             accessibilityActions={[
               {name:'copyPassage', label:t("Copy passage")},
               {name:'toggleImmersive', label:immersive
-                ? (hindi ? 'रीडिंग नियंत्रण दिखाएँ' : 'Show reading controls')
-                : (hindi ? 'पूर्ण स्क्रीन में पढ़ें' : 'Read full screen')},
+                ? (t("Show reading controls"))
+                : (t("Read full screen"))},
             ]}
             onAccessibilityAction={event => {
               const {actionName} = event.nativeEvent;
@@ -124,7 +123,7 @@ export function ReaderPassagePage({
             onTouchStart={suppressPassageTap}
             style={[styles.actions,{marginBottom:72},(sharing || actionsHidden) && styles.hiddenActions]}>
             <Pressable accessibilityRole="button" accessibilityState={{selected:saved}}
-              accessibilityLabel={saved ? (hindi ? 'पसंद हटाएँ' : 'Unlike verse') : (hindi ? 'पसंद करें' : 'Like verse')}
+              accessibilityLabel={saved ? (t("Unlike verse")) : (t("Like verse"))}
               onPress={() => void toggle(item.id)} style={styles.action}>
               <Svg width={22} height={22} viewBox="0 0 24 24" fill={saved ? colors.accent : 'none'} stroke={colors.accent}
                 strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -132,7 +131,7 @@ export function ReaderPassagePage({
               </Svg>
             </Pressable>
             <Pressable accessibilityRole="button"
-              accessibilityLabel={hasNote ? (hindi ? 'नोट बदलें' : 'Edit note') : (hindi ? 'नोट लिखें' : 'Write a note')}
+              accessibilityLabel={hasNote ? (t("Edit note")) : (t("Write a note"))}
               onPress={() => openNote(item.id)} style={styles.action}>
               <SymbolView name={{ios:hasNote ? 'bubble.left.fill' : 'bubble.left',android:hasNote ? 'chat_bubble' : 'chat_bubble_outline',web:hasNote ? 'chat_bubble' : 'chat_bubble_outline'}}
                 tintColor={colors.accent} size={22}/>

@@ -4,25 +4,25 @@ import { useAppLanguage } from './AppLanguage';
 import type { Palette } from './readingAppearance';
 
 export function BooksSyncBanner({colors, dismiss, signIn}: {colors: Palette; dismiss(): void; signIn(): void}) {
-  const {appLanguage} = useAppLanguage();
+  const {t} = useAppLanguage();
   return (
     <View style={[syncBannerStyles.panel, {backgroundColor: colors.white, borderColor: colors.line}]}>
       <View style={syncBannerStyles.row}>
         <View style={syncBannerStyles.copy}>
           <Text accessibilityRole="header" style={[syncBannerStyles.title, {color: colors.ink}]}>
-            {appLanguage === 'hi' ? 'दूसरे डिवाइस पर पढ़ना जारी रखें' : 'Pick up where you left off'}
+            {t("Pick up where you left off")}
           </Text>
           <Text style={[syncBannerStyles.description, {color: colors.muted}]}>
-            {appLanguage === 'hi' ? 'अपने डिवाइसों पर पढ़ने की जगह सिंक करने के लिए साइन इन करें।' : 'Sign in to sync your reading position across devices.'}
+            {t("Sign in to sync your reading position across devices.")}
           </Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={appLanguage === 'hi' ? 'सुझाव बंद करें' : 'Dismiss sign-in suggestion'}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Dismiss sign-in suggestion")}
           onPress={dismiss} style={syncBannerStyles.close}>
           <SymbolView name={{ios:'xmark', android:'close', web:'close'}} size={16} tintColor={colors.muted}/>
         </Pressable>
       </View>
       <Pressable accessibilityRole="button" onPress={signIn} style={syncBannerStyles.action}>
-        <Text style={[syncBannerStyles.actionText, {color: colors.accent}]}>{appLanguage === 'hi' ? 'साइन इन करें' : 'Sign in'}</Text>
+        <Text style={[syncBannerStyles.actionText, {color: colors.accent}]}>{t("Sign in")}</Text>
       </Pressable>
     </View>
   );

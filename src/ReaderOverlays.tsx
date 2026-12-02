@@ -50,7 +50,7 @@ export function ReaderOverlays({colors, walkthrough, shuffleMessage, report, web
       <Text accessibilityLiveRegion="polite" style={{color:colors.ink,fontSize:14,textAlign:'center'}}>{shuffleMessage}</Text>
     </View>}
     {Platform.OS==='web' && webAudioMenu &&
-      <ReaderWebMenu colors={colors} menu={webAudioMenu} closeLabel={appLanguage==='hi'?'बंद करें':'Close controls'}/>}
+      <ReaderWebMenu colors={colors} menu={webAudioMenu} closeLabel={t("Close controls")}/>}
     {report && <TranslationReportSheet colors={colors} hindi={appLanguage==='hi'} {...report}/>}
     {Platform.OS==='web' && webBookMenu &&
       <ReaderWebMenu colors={colors} closeLabel={t('Close book menu')} menu={{
