@@ -49,7 +49,7 @@ import { SectionHeader } from './SectionHeader';
 import { VoiceModels, VoiceModelStorage } from './VoiceModels';
 import { createVoiceModel, defaultVoiceSelections, modelBytes, modelDownloadBytes, modelInstalled, modelStorageBytes, parseVoiceSelections, type VoiceModel, type VoiceSelections } from './speech/models';
 import { createModelSession, type ModelSession } from './speech/modelSession';
-import { useNarrationQueue, type NarrationSession } from './useNarrationQueue';
+import { useNarrationOwner, useNarrationQueue } from './useNarrationQueue';
 import { voiceLabInstalled } from './speech/voiceLab';
 import { useDictionaryLookup } from './useDictionaryLookup';
 import { offlineDictionaryRepository } from './dictionary';
@@ -249,8 +249,8 @@ export default function ReaderProvider({
   const [modelRevision,setModelRevision]=useState(0);
   const [downloadingModel,setDownloadingModel]=useState<VoiceModel|null>(null);
   const speechWork = useRef<Promise<unknown>>(Promise.resolve());
-  const narrationQueue = useRef<NarrationSession | null>(null);
-  const attachNarration = useCallback((session: NarrationSession) => {narrationQueue.current = session;}, []);
+  const narrationNavigationRevision = useRef(0);
+  const {session:narrationQueue,attach:attachNarration,detach:detachNarration} = useNarrationOwner();
   const speechDownloadAbort = useRef<AbortController | null>(null);
   const [voiceDownload, setVoiceDownload] = useState<number | null>(null);
   const [pendingVoiceStart, setPendingVoiceStart] = useState<{bookId:string; passageId:string; language:'en'|'hi'|'sa'} | null>(null);
@@ -663,12 +663,13 @@ export default function ReaderProvider({
     progress,
   });
 
-  const rememberPosition = useCallback((i: number) => {
+  const rememberPosition = useCallback((i: number, fromNarration = false) => {
     const book = books.find(candidate => candidate.id === activeBookId) ?? books[0];
     const passage = book.passages.at(i);
     const database = db.current;
     if (!passage || !database) return;
     const previousIndex = currentIndex.current;
+    if (!fromNarration && previousIndex !== i) narrationNavigationRevision.current++;
     currentIndex.current = i;
     if (i !== previousIndex) { activeSelection.current = null; setSelectedWord(null); }
     previousWordTap.current = null;
@@ -747,12 +748,11 @@ export default function ReaderProvider({
   });
 
   const stopNarration = useCallback(() => {
-    const session = narrationQueue.current;
-    narrationQueue.current = null;
+    const session = detachNarration();
     if (session?.background) clearNarrationControls();
     session?.queue.dispose();
     setNarrating(false);
-  }, [clearNarrationControls, setNarrating]);
+  }, [clearNarrationControls, detachNarration, setNarrating]);
 
   const stopReadAloud = useCallback(() => {
     readAloudRef.current = false;
@@ -903,7 +903,7 @@ export default function ReaderProvider({
   const narrationStarted = useCallback(() => setNarrating(true), [setNarrating]);
   const applyNarrationPosition = useCallback((position: number) => {
     // Save the position even when the screen is locked.
-    rememberPosition(position);
+    rememberPosition(position,true);
     if (AppState.currentState === 'active') list.current?.scrollToIndex({index:position, animated:false});
   }, [rememberPosition]);
   const narrationFailed = useCallback((error: unknown) => {
@@ -912,7 +912,7 @@ export default function ReaderProvider({
     console.warn('Could not read this passage:', error);
   }, [stopReadAloud, setNarrationError]);
   useNarrationQueue({
-    session:narrationQueue, attach:attachNarration, allowed:narrationAllowed,
+    session:narrationQueue, attach:attachNarration, navigationRevision:narrationNavigationRevision, allowed:narrationAllowed,
     enabled:narrationAllowed && readAloud && textReady && voiceInstalled && runtimeAvailable,
     requested:readAloudRef, bookId:activeBookId, language, position:index, count:passages.length,
     background:nativeBackgroundAudio, selectionKey:voiceSelectionKey, player:narrationPlayer,
@@ -931,7 +931,7 @@ export default function ReaderProvider({
       if (narrationQueue.current) list.current?.scrollToIndex({ index: currentIndex.current, animated: false });
     });
     return () => cancelAnimationFrame(frame);
-  }, [appActive, readingOpen]);
+  }, [appActive, readingOpen, narrationQueue]);
 
   function toggleReadAloud(value: boolean) {
     if (value) setNarrationError(false);
@@ -954,12 +954,13 @@ export default function ReaderProvider({
     if (session?.queue.position === index) {
       narrationPlayer.resetRemoteTransport?.();
       setRemoteReadingPaused(false);
+      const revision = narrationNavigationRevision.current;
       void prepareNarrationPlayback(session.queue, session.background).then(canPlay => {
-        if (!canPlay || !readAloudRef.current) return;
+        if (!canPlay || !readAloudRef.current || narrationQueue.current !== session || narrationNavigationRevision.current !== revision) return;
         session.queue.resume();
         setNarrating(true);
       }).catch(error => {
-        if (narrationQueue.current !== session) return;
+        if (narrationQueue.current !== session || narrationNavigationRevision.current !== revision) return;
         stopReadAloud();
         setNarrationError(true);
         console.warn('Could not resume read-aloud:', error);
@@ -982,9 +983,9 @@ export default function ReaderProvider({
 
   useEffect(() => () => {
     speechDownloadAbort.current?.abort();
-    narrationQueue.current?.queue.dispose();
+    detachNarration()?.queue.dispose();
     void speechWork.current.finally(() => voiceSession.dispose()).catch(console.warn);
-  }, [voiceSession]);
+  }, [detachNarration, voiceSession]);
 
   const advanceContinuation = useCallback(() => continuationNavigator.current?.advance(), []);
   const advancePassage = useCallback((position: number) => {
@@ -1328,6 +1329,7 @@ export default function ReaderProvider({
     setSelectedWord(null);
     previousWordTap.current=null;
     const next=activeBook.languages[(activeBook.languages.indexOf(language)+1)%activeBook.languages.length];
+    if (next !== language) narrationNavigationRevision.current++;
     setLanguage(next);
     void setting('language',next);
   }
@@ -1504,7 +1506,7 @@ export default function ReaderProvider({
         const {first,count}=bounds;
         const reference=activeBook.id === GITA_BOOK_ID ? `${appLanguage === 'hi' ? 'गीता' : activeBook.shortTitle} ${item.chapter}.${item.label.replace(/^TEXTS?\s+/i, '')}` : `${localChapter(item.chapterTitle)} · ${appLanguage === 'hi' ? item.label.replace('PASSAGE','अंश') : item.label.toLowerCase()}`;
         const referenceLabel=activeBook.id === GITA_BOOK_ID ? `${activeBook.title}, chapter ${item.chapter}, ${item.label}` : `${activeBook.title}, ${item.chapterTitle}, ${item.label}`;
-        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
+        return <ChapterScrubber current={index-first} count={count} bottom={Math.max(24,insets.bottom+12)+(Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16))-12} light={useBookImages} active={chapterScrubbing} label={appLanguage==='hi'?'अध्याय में स्थिति':'Chapter position'} reference={reference} referenceLabel={referenceLabel} hint={appLanguage==='hi'?'अंश बदलने के लिए छुएँ और खींचें।':'Touch and drag to change passage.'} referenceStyle={[styles.reference,useBookImages && styles.imageReference,{textAlign:'center'}]} onActiveChange={active => {if (active) {cancelPendingLanguageTap(); activeSelection.current=null; setSelectedWord(null); previousWordTap.current=null;} setChapterScrubbing(active);}} onPreview={position => {const target=first+position; if (target !== index) narrationNavigationRevision.current++; list.current?.scrollToIndex({index:target,animated:false}); setIndex(target);}} onSelect={position => {const target=first+position; rememberPosition(target); requestAnimationFrame(() => list.current?.scrollToIndex({index:target,animated:false}));}}/>;
       })()}</>  : content}
     </View>
     </>
