@@ -1,6 +1,6 @@
 import { useBookCatalogState, useBookCatalogStore } from './useBookCatalog';
 import { useDictionary, useDictionaryState } from './DictionaryState';
-import { useContext, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
@@ -28,7 +28,7 @@ import { backgrounds, backgroundLabels, palettes, fontSizes, type Palette } from
 import type { ProfileNavigation } from './useProfileNavigation';
 import type { SettingsPage } from './profileNavigation';
 
-import { ProfileStateContext, type ProfileState } from './profileState';
+import { useProfilePanel } from './profileState';
 
 type ProfilePresentation = {
   colors:Palette;
@@ -51,18 +51,14 @@ const profileIcons = {
 } as const;
 
 export function ProfileScreen({page}: {page:SettingsPage}) {
-  const state = useContext(ProfileStateContext);
-  if (!state) throw new Error('Missing Profile state');
-  return <ProfileLayout page={page} state={state}/>;
-}
-
-function ProfileLayout({page,state}: {page:SettingsPage;state:ProfileState}) {
   const colorTheme = useTabState(value => value.colorTheme);
   const colors = palettes[colorTheme];
-  const styles = createStyles(colors);
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const {appLanguage,t} = useAppLanguage();
   const profileTitle = appLanguage === 'hi' ? 'प्रोफ़ाइल' : 'Profile';
-  const {profile,navigation} = state;
+  const profile = useProfilePanel('profile');
+  const navigation = useProfilePanel('navigation');
+  const resourceBytes = useProfilePanel('resourceBytes');
   const {openSettingsPage,closeSettingsPage,settingsScrollProps} = navigation;
   const settingsIcon = (page:keyof typeof profileIcons) => <SymbolView name={{...profileIcons[page],web:profileIcons[page].android}} size={22} tintColor={colors.accent} accessible={false}/>;
   const profileCard = accountEnabled && <Pressable accessibilityRole="button" onPress={() => openSettingsPage('account')}
@@ -78,7 +74,7 @@ function ProfileLayout({page,state}: {page:SettingsPage;state:ProfileState}) {
   </Pressable>;
 
   function downloadedResourcesRow(grouped=true) {
-    const total = state.resourceBytes;
+    const total = resourceBytes;
     const size = `${(total/1e6).toLocaleString(appLanguage,{maximumFractionDigits:1})} MB`;
     return <View style={grouped?{marginTop:16}:undefined}>
       {grouped && <Text accessibilityRole="header" style={styles.readingHeading}>{appLanguage==='hi'?'स्टोरेज':'Storage'}</Text>}
@@ -101,7 +97,7 @@ function ProfileLayout({page,state}: {page:SettingsPage;state:ProfileState}) {
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (appLanguage==='hi'?'अध्याय के चित्र':'Chapter images') : settingsPage === 'chapter-select' ? (appLanguage==='hi'?'अध्याय चुनें':'Choose chapter') : settingsPage === 'walkthroughs' ? (appLanguage==='hi'?'परिचय':'Walkthroughs') : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (appLanguage === 'hi' ? 'गोपनीयता' : 'Privacy') : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
         </View>}
         {settingsPage === 'menu' && <SectionHeader title={profileTitle} colors={colors} action={<MusicControl color={colors.ink}/>}/>}
-    {renderPanel(settingsPage,presentation,state)}
+    {renderPanel(settingsPage,presentation)}
   </SafeAreaView>;
   return navigation.isWideIPad
     ? <ProfileSplitView currentPage={navigation.currentPage} selectPage={navigation.selectPage}
@@ -110,37 +106,40 @@ function ProfileLayout({page,state}: {page:SettingsPage;state:ProfileState}) {
     : renderPage(page);
 }
 
-function renderPanel(page:SettingsPage,presentation:ProfilePresentation,state:ProfileState) {
+function renderPanel(page:SettingsPage,presentation:ProfilePresentation) {
   switch(page) {
-    case "account": return <ProfileAccountPage presentation={presentation} state={state["account"]}/>;
-    case "menu": return <ProfileMenuPage presentation={presentation} state={state["menu"]}/>;
-    case "walkthroughs": return <ProfileWalkthroughsPage presentation={presentation} state={state["walkthroughs"]}/>;
+    case "account": return <ProfileAccountPage presentation={presentation}/>;
+    case "menu": return <ProfileMenuPage presentation={presentation}/>;
+    case "walkthroughs": return <ProfileWalkthroughsPage presentation={presentation}/>;
     case "language": return <ProfileLanguagePage presentation={presentation}/>;
     case "privacy": return <ProfilePrivacyPage presentation={presentation}/>;
     case "credits": return <ProfileCreditsPage presentation={presentation}/>;
-    case "dictionary": return <ProfileDictionaryPage presentation={presentation} state={state["dictionary"]}/>;
-    case "downloads": return <ProfileDownloadsPage presentation={presentation} state={state["downloads"]}/>;
-    case "playback": return <ProfilePlaybackPage presentation={presentation} state={state["playback"]}/>;
-    case "music": return <ProfileMusicPage presentation={presentation} state={state["music"]}/>;
-    case "chapter-select": return <ProfileChapterSelectPage presentation={presentation} state={state["chapter-select"]}/>;
-    case "chapter-images": return <ProfileChapterImagesPage presentation={presentation} state={state["chapter-images"]}/>;
-    case "reading": return <ProfileReadingPage presentation={presentation} state={state["reading"]}/>;
-    case "appearance": return <ProfileAppearancePage presentation={presentation} state={state["appearance"]}/>;
+    case "dictionary": return <ProfileDictionaryPage presentation={presentation}/>;
+    case "downloads": return <ProfileDownloadsPage presentation={presentation}/>;
+    case "playback": return <ProfilePlaybackPage presentation={presentation}/>;
+    case "music": return <ProfileMusicPage presentation={presentation}/>;
+    case "chapter-select": return <ProfileChapterSelectPage presentation={presentation}/>;
+    case "chapter-images": return <ProfileChapterImagesPage presentation={presentation}/>;
+    case "reading": return <ProfileReadingPage presentation={presentation}/>;
+    case "appearance": return <ProfileAppearancePage presentation={presentation}/>;
   }
 }
 
-function ProfileAccountPage({presentation:{colors,settingsScrollProps}, state:{updateProfile,readingSyncEnabled,setReadingSync,onSaved}}: {presentation: ProfilePresentation; state: ProfileState["account"]}) {
+function ProfileAccountPage({presentation:{colors,settingsScrollProps}}: {presentation: ProfilePresentation}) {
+  const {updateProfile,readingSyncEnabled,setReadingSync,onSaved} = useProfilePanel('account');
   return <ProfileAccountPanel colors={colors} scrollProps={settingsScrollProps('account')}
           onProfileChange={updateProfile} syncEnabled={readingSyncEnabled} onSyncChange={readingSyncAvailable ? setReadingSync : undefined}
           onSaved={onSaved}/>;
 }
 
-function ProfileMenuPage({presentation:{colors,appLanguage,t,settingsScrollProps,profileCard,settingsIcon}, state:{openSettingsPage}}: {presentation: ProfilePresentation; state: ProfileState["menu"]}) {
+function ProfileMenuPage({presentation:{colors,appLanguage,t,settingsScrollProps,profileCard,settingsIcon}}: {presentation: ProfilePresentation}) {
+  const {openSettingsPage} = useProfilePanel('menu');
   return <ProfileMenu colors={colors} appLanguage={appLanguage} t={t} profileCard={profileCard}
           scrollProps={settingsScrollProps('menu')} settingsIcon={settingsIcon} openSettingsPage={openSettingsPage}/>;
 }
 
-function ProfileWalkthroughsPage({presentation:{colors,settingsScrollProps}, state:{walkthroughSaving,resetWalkthrough}}: {presentation: ProfilePresentation; state: ProfileState["walkthroughs"]}) {
+function ProfileWalkthroughsPage({presentation:{colors,settingsScrollProps}}: {presentation: ProfilePresentation}) {
+  const {walkthroughSaving,resetWalkthrough} = useProfilePanel('walkthroughs');
   return <ProfileWalkthroughPanel colors={colors} scrollProps={settingsScrollProps('walkthroughs')}
           walkthroughSaving={walkthroughSaving} resetWalkthrough={resetWalkthrough}/>;
 }
@@ -157,7 +156,8 @@ function ProfileCreditsPage({presentation:{colors,settingsScrollProps}}: {presen
   return <ProfileCredits colors={colors} scrollProps={settingsScrollProps('credits')}/>;
 }
 
-function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{freedStorage,installDictionaryFromSettings}}: {presentation: ProfilePresentation; state: ProfileState["dictionary"]}) {
+function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
+  const {freedStorage,installDictionaryFromSettings} = useProfilePanel('dictionary');
   const dictionary = useDictionary();
   const dictionaryDownload = useDictionaryState(dictionary, state => state.progress);
   const dictionaryInstalled = useDictionaryState(dictionary, state => state.installed);
@@ -171,7 +171,8 @@ function ProfileDictionaryPage({presentation:{colors,styles,appLanguage,t,settin
         </ScrollView>;
 }
 
-function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,removeResourceButton}, state:{runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes}}: {presentation: ProfilePresentation; state: ProfileState["downloads"]}) {
+function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,removeResourceButton}}: {presentation: ProfilePresentation}) {
+  const {runtimeAvailable,voiceSelections,removeModel,voiceDownload,confirmRemoveBook,downloadedMusic,deleteMusic,freedStorage,confirmRemoveDictionary,speechCacheBytes,setSpeechCacheBytes} = useProfilePanel('downloads');
   const catalog = useBookCatalogStore();
   const {books, installedBooks} = useBookCatalogState(catalog, state => state.library);
   const dictionary = useDictionary();
@@ -202,7 +203,8 @@ function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,setting
         </ScrollView>;
 }
 
-function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision}}: {presentation: ProfilePresentation; state: ProfileState["playback"]}) {
+function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
+  const {backgroundPlaybackAvailable,backgroundReadingAudio,setBackgroundReadingAudio,autoScrollEnabled,stopReadAloud,setAutoScrollEnabled,autoScrollSeconds,setAutoScrollSeconds,runtimeAvailable,voiceSelections,updateVoiceSelections,downloadModel,previewVoice,beginPreview,downloadingModel,voiceDownload,cancelVoiceDownload,modelRevision} = useProfilePanel('playback');
   return <ScrollView {...settingsScrollProps('playback')} contentContainerStyle={styles.settingsList}>
           {backgroundPlaybackAvailable && <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}>
@@ -227,7 +229,8 @@ function ProfilePlaybackPage({presentation:{colors,styles,appLanguage,t,settings
         </ScrollView>;
 }
 
-function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}, state:{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic}}: {presentation: ProfilePresentation; state: ProfileState["music"]}) {
+function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps,downloadedResourcesRow}}: {presentation: ProfilePresentation}) {
+  const {musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic} = useProfilePanel('music');
   return <ScrollView {...settingsScrollProps('music')} scrollEnabled={!musicDragging} contentContainerStyle={styles.settingsList}>
           <View style={styles.settingsListRow}>
             <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'संगीत अपने आप चलाएँ':'Play music automatically'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'ऐप खोलने पर लागू होने वाली पसंद।':'Sets the default when you open the app.'}</Text></View>
@@ -264,14 +267,16 @@ function ProfileMusicPage({presentation:{colors,styles,appLanguage,t,settingsScr
         </ScrollView>;
 }
 
-function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage}, state:{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter}}: {presentation: ProfilePresentation; state: ProfileState["chapter-select"]}) {
+function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage}}: {presentation: ProfilePresentation}) {
+  const {chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter} = useProfilePanel('chapter-select');
   return <View style={{flex:1,paddingHorizontal:24}}>
           <TextInput accessibilityLabel={appLanguage==='hi'?'अध्याय खोजें':'Search chapters'} value={chapterSearch} onChangeText={setChapterSearch} placeholder={appLanguage==='hi'?'अध्याय संख्या या नाम खोजें':'Search chapter number or title'} placeholderTextColor={colors.muted} style={{color:colors.ink,borderBottomWidth:1,borderColor:colors.line,paddingVertical:14,fontSize:16}} />
           <FlatList keyboardShouldPersistTaps="handled" data={pickerBook.chapters.filter(chapter => `${chapter.number} ${chapter.title} ${chapter.detail ?? ''}`.toLowerCase().includes(chapterSearch.trim().toLowerCase()))} keyExtractor={chapter => String(chapter.number)} renderItem={({item}) => <Pressable accessibilityRole="button" accessibilityState={{selected:pickerChapter===item.number}} onPress={() => {setPickerChapter(item.number); closeSettingsPage();}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय':'Chapter'} {item.number}</Text><Text style={styles.settingsMenuDescription}>{localChapter(item.title)}</Text></View>{pickerChapter===item.number && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>} />
         </View>;
 }
 
-function ProfileChapterImagesPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}, state:{pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage}}: {presentation: ProfilePresentation; state: ProfileState["chapter-images"]}) {
+function ProfileChapterImagesPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
+  const {pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage} = useProfilePanel('chapter-images');
   return <ScrollView {...settingsScrollProps('chapter-images')} contentContainerStyle={styles.settingsContent}>
           <View><Text style={styles.preferenceLabel}>{appLanguage==='hi'?'पुस्तक':'Book'}</Text><Text style={[styles.settingsMenuTitle,{marginTop:8}]}>{t(pickerBook.title)}</Text><Text style={styles.imageHelp}>{appLanguage==='hi'?'हर पुस्तक और अध्याय का चुनाव अलग से सहेजा जाता है।':'Choices are saved separately for each book and chapter.'}</Text>
             {imagePickerReturn==='reading' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8,paddingVertical:12}}>{books.map(book => <Pressable key={book.id} accessibilityRole="radio" accessibilityState={{checked:pickerBookId===book.id}} onPress={() => {setPickerBookId(book.id);setPickerChapter(book.chapters[0]?.number ?? 1);setShuffleMessage('');}} style={[styles.language,pickerBookId===book.id && styles.selectedOption]}><Text style={[styles.languageText,pickerBookId===book.id && styles.selectedText]}>{t(book.title)}</Text></Pressable>)}</ScrollView>}
@@ -285,16 +290,17 @@ function ProfileChapterImagesPage({presentation:{colors,styles,appLanguage,t,set
         </ScrollView>;
 }
 
-function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}, state:{defaultImmersive,setDefaultImmersive,savePreference,fontSize,setFontSize,background,setBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,setImageTone,setImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages}}: {presentation: ProfilePresentation; state: ProfileState["reading"]}) {
+function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
+  const {defaultImmersive,chooseDefaultImmersive,fontSize,chooseFontSize,background,chooseBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,chooseImageTone,setImageBlur,commitImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages} = useProfilePanel('reading');
   return <ScrollView {...settingsScrollProps('reading')} contentContainerStyle={styles.settingsContent}>
-          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पुस्तक खोलते समय नियंत्रण छिपाएँ। पढ़ते समय पिंच करके उन्हें फिर दिखा सकते हैं।':'Hide controls when you open a book. Pinch inward while reading to show them.'}</Text></View><Switch accessibilityLabel={appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'} value={defaultImmersive} onValueChange={value => {setDefaultImmersive(value); savePreference('default-fullscreen',String(value));}} trackColor={{true:colors.accent}}/></View>
+          <View style={styles.settingsListRow}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'पुस्तक खोलते समय नियंत्रण छिपाएँ। पढ़ते समय पिंच करके उन्हें फिर दिखा सकते हैं।':'Hide controls when you open a book. Pinch inward while reading to show them.'}</Text></View><Switch accessibilityLabel={appLanguage==='hi'?'डिफ़ॉल्ट रूप से पूरी स्क्रीन':'Full screen by default'} value={defaultImmersive} onValueChange={chooseDefaultImmersive} trackColor={{true:colors.accent}}/></View>
           <View style={[styles.preferenceGroup,styles.readingGroup]}><View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Text size")}</Text><Text style={styles.imageHelp}>{t("Choose a comfortable size for reading.")}</Text></View><View style={styles.sizeOptions}>
-            {fontSizes.map((size,i) => <Pressable key={size} accessibilityRole="button" accessibilityLabel={`${[t("Small"),t("Default"),t("Large")][i]} ${appLanguage==='hi'?'अक्षर':'text'}`} accessibilityState={{selected:fontSize===size}} onPress={() => {setFontSize(size); savePreference('font-size',String(size));}} style={[styles.sizeOption,fontSize===size && styles.selectedOption]}><Text style={[styles.sizeSample,{fontSize:18+i*4},fontSize===size && styles.selectedText]}>Aa</Text><Text style={[styles.optionLabel,fontSize===size && styles.selectedText]}>{[t("Small"),t("Default"),t("Large")][i]}</Text></Pressable>)}
+            {fontSizes.map((size,i) => <Pressable key={size} accessibilityRole="button" accessibilityLabel={`${[t("Small"),t("Default"),t("Large")][i]} ${appLanguage==='hi'?'अक्षर':'text'}`} accessibilityState={{selected:fontSize===size}} onPress={() => chooseFontSize(size)} style={[styles.sizeOption,fontSize===size && styles.selectedOption]}><Text style={[styles.sizeSample,{fontSize:18+i*4},fontSize===size && styles.selectedText]}>Aa</Text><Text style={[styles.optionLabel,fontSize===size && styles.selectedText]}>{[t("Small"),t("Default"),t("Large")][i]}</Text></Pressable>)}
           </View></View>
           <View style={[styles.preferenceGroup,styles.readingGroup]}><View><Text accessibilityRole="header" style={styles.readingHeading}>{t("Reading background")}</Text><Text style={styles.imageHelp}>{t("Choose what appears behind the text.")}</Text></View>
             <View>
-              <Pressable accessibilityRole="radio" accessibilityLabel={t("No image")} accessibilityState={{checked:background!=='images'}} aria-checked={background!=='images'} onPress={() => {setBackground(colorTheme); savePreference('background',colorTheme);}} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("No image")}</Text><Text style={styles.settingsMenuDescription}>{t("Use your app background color.")}</Text></View>{background !== 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
-              <Pressable accessibilityRole="radio" accessibilityLabel={t("With images")} accessibilityState={{checked:background==='images'}} aria-checked={background==='images'} onPress={() => {setBackground('images'); savePreference('background','images');}} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("With images")}</Text><Text style={styles.settingsMenuDescription}>{t("Show an image behind each chapter.")}</Text></View>{background === 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
+              <Pressable accessibilityRole="radio" accessibilityLabel={t("No image")} accessibilityState={{checked:background!=='images'}} aria-checked={background!=='images'} onPress={() => chooseBackground(colorTheme)} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("No image")}</Text><Text style={styles.settingsMenuDescription}>{t("Use your app background color.")}</Text></View>{background !== 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
+              <Pressable accessibilityRole="radio" accessibilityLabel={t("With images")} accessibilityState={{checked:background==='images'}} aria-checked={background==='images'} onPress={() => chooseBackground('images')} style={[styles.choiceRow,styles.readingChoiceRow]}><View style={styles.settingsMenuText}><Text style={styles.readingOptionTitle}>{t("With images")}</Text><Text style={styles.settingsMenuDescription}>{t("Show an image behind each chapter.")}</Text></View>{background === 'images' && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>
             </View>
           </View>
           <Pressable accessibilityRole="button" onPress={() => openChapterImages('reading')} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{appLanguage==='hi'?'अध्याय के चित्र':'Chapter images'}</Text><Text style={styles.settingsMenuDescription}>{appLanguage==='hi'?'हर अध्याय के लिए चुनें या चित्र बदलें।':'Choose an image for a chapter or shuffle them.'}</Text></View></Pressable>
@@ -305,10 +311,10 @@ function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsS
               <Text style={styles.imagePreviewText}>{t("A moment to read.")}</Text>
             </View>
             <View>
-              {([['color',t("Color")],['monochrome',t("Black and white")]] as const).map(([value,label]) => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{checked:imageTone===value}} aria-checked={imageTone===value} onPress={() => {setImageTone(value); savePreference('image-tone',value);}} style={[styles.choiceRow,styles.readingChoiceRow]}><Text style={styles.readingOptionTitle}>{label}</Text>{imageTone===value && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>)}
+              {([['color',t("Color")],['monochrome',t("Black and white")]] as const).map(([value,label]) => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{checked:imageTone===value}} aria-checked={imageTone===value} onPress={() => chooseImageTone(value)} style={[styles.choiceRow,styles.readingChoiceRow]}><Text style={styles.readingOptionTitle}>{label}</Text>{imageTone===value && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>)}
             </View>
             <View><View style={styles.blurHeading}><Text accessibilityRole="header" style={styles.readingHeading}>{t("Blur")}</Text><Text style={styles.imageHelp}>{imageBlur === 0 ? t("None") : `${imageBlur} / 8`}</Text></View><Text style={styles.imageHelp}>{t("Soften the image behind the text.")}</Text>
-              <Slider accessibilityLabel={t("Background blur")} accessibilityValue={{min:0,max:8,now:imageBlur,text:imageBlur === 0 ? t("No blur") : `${appLanguage === 'hi' ? 'धुंधलापन' : 'Blur level'} ${imageBlur} / 8`}} minimumValue={0} maximumValue={8} step={1} value={imageBlur} onValueChange={setImageBlur} onSlidingComplete={value => {setImageBlur(value); savePreference('image-blur',String(value));}} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
+              <Slider accessibilityLabel={t("Background blur")} accessibilityValue={{min:0,max:8,now:imageBlur,text:imageBlur === 0 ? t("No blur") : `${appLanguage === 'hi' ? 'धुंधलापन' : 'Blur level'} ${imageBlur} / 8`}} minimumValue={0} maximumValue={8} step={1} value={imageBlur} onValueChange={setImageBlur} onSlidingComplete={commitImageBlur} minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.line} thumbTintColor={colors.accent} tapToSeek style={styles.blurSlider}/>
               <View style={styles.blurLabels}><Text style={styles.optionLabel}>{t("None")}</Text><Text style={styles.optionLabel}>{t("More")}</Text></View>
             </View>
           </View>}
@@ -320,11 +326,12 @@ function ProfileReadingPage({presentation:{colors,styles,appLanguage,t,settingsS
         </ScrollView>;
 }
 
-function ProfileAppearancePage({presentation:{styles,appLanguage,t,settingsScrollProps}, state:{colorTheme,setColorTheme,savePreference,background,setBackground}}: {presentation: ProfilePresentation; state: ProfileState["appearance"]}) {
+function ProfileAppearancePage({presentation:{styles,appLanguage,t,settingsScrollProps}}: {presentation: ProfilePresentation}) {
+  const {colorTheme,chooseTheme} = useProfilePanel('appearance');
   return <ScrollView {...settingsScrollProps('appearance')} contentContainerStyle={styles.settingsContent}>
           <View style={styles.preferenceGroup}>
             <View><Text style={styles.preferenceLabel}>{t("Color palette")}</Text><Text style={styles.imageHelp}>{t("Choose a coordinated set of colors for the app.")}</Text></View>
-            <View>{backgrounds.map(value => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={`${t(backgroundLabels[value])} ${appLanguage === 'hi' ? 'रंग योजना' : 'palette'}`} accessibilityState={{checked:colorTheme===value}} aria-checked={colorTheme===value} onPress={() => {setColorTheme(value); savePreference('color-theme',value); if (background !== 'images') {setBackground(value); savePreference('background',value);}}} style={styles.choiceRow}>
+            <View>{backgrounds.map(value => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={`${t(backgroundLabels[value])} ${appLanguage === 'hi' ? 'रंग योजना' : 'palette'}`} accessibilityState={{checked:colorTheme===value}} aria-checked={colorTheme===value} onPress={() => chooseTheme(value)} style={styles.choiceRow}>
               <Text style={styles.paletteName}>{t(backgroundLabels[value])}</Text><View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.paletteSwatches}><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].accent}]}/><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].paper}]}/><View style={[styles.paletteSwatch,{backgroundColor:palettes[value].white}]}/></View><Text style={styles.choiceCheck} accessible={false}>{colorTheme===value ? '✓' : ''}</Text>
             </Pressable>)}</View>
           </View>

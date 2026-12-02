@@ -1,25 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, AppState, LayoutAnimation, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, AppState, LayoutAnimation, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as SQLite from 'expo-sqlite';
-import { openAppDatabase, saveAppSetting, writeAppDatabase } from './appDatabase';
+import { openAppDatabase, saveAppSetting } from './appDatabase';
 import { useAudioPlaylist } from 'expo-audio';
-import { useMusicPlayback } from './useMusicPlayback';
+import { useMusicLibrary } from './useMusicLibrary';
 import { usePlaybackPreferences } from './usePlaybackPreferences';
 import { useNarrationTransport } from './useNarrationTransport';
 import { useNarrationEvents } from './useNarrationEvents';
 import { isNarrationPreparing, usePlaybackStatus } from './usePlaybackStatus';
-import * as Clipboard from 'expo-clipboard';
-import * as ImagePicker from 'expo-image-picker';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { Directory, File, Paths } from 'expo-file-system';
-import { gitaImages } from './bookBackgrounds';
-import { SymbolView } from 'expo-symbols';
-import { SafeAreaView as TabSafeAreaView } from 'react-native-screens/experimental';
-import { PRASHNAVALI_WALKTHROUGH_KEY, READER_WALKTHROUGH_KEY, readerWalkthroughSeen } from './readerWalkthrough';
-import { chapterBackground, chapterImageKey, parseChapterImageOverrides, parseBookImageSeeds, shuffledBookSeed, clearBookImageOverrides, type BookImageSeeds, type ChapterImageOverrides } from './chapterBackgrounds';
-import Svg, { Path } from 'react-native-svg';
-import type { Filters } from 'react-native-svg/filter-image';
+import { useAnnotations } from './useAnnotations';
+import { useReaderWalkthrough } from './useReaderWalkthrough';
 import { usePathname, useRouter } from 'expo-router';
 import { createTabStore, TabStateContext } from './TabState';
 import { BookInformationContext, BookLibraryContext, BookTransfersContext, ChapterNavigationContext, NoteEditorContext, SavedPassagesContext, type BookLibraryActions } from './BookRouteState';
@@ -30,8 +21,7 @@ import { useReadingPositionSync } from './useReadingPositionSync';
 import { readingSyncAvailable, readingSyncPreferenceKey, RECORD_SYNC_POSITION } from './readingSync';
 import { accountEnabled, loadAccountSession, type AccountSession } from './accountSession';
 import { flushTranslationReports, queueTranslationReport, translationReportsEnabled, type TranslationReport } from './translationReports';
-import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, downloadMusic, musicDownloaded, removeMusic, removeRetiredMusic, type MusicTrack } from './musicLibrary';
-import { moveAvailableMusic, musicDropTarget, shuffleSelectedMusic, toggleShuffleExclusion } from './musicQueue';
+import { DEFAULT_MUSIC_ID, MUSIC_TRACKS, removeRetiredMusic } from './musicLibrary';
 import { ChapterScrubber } from './ChapterScrubber';
 import { MusicControlContext } from './MusicControl';
 import type { ModelSession } from './speech/modelSession';
@@ -42,13 +32,11 @@ import { DictionaryContext, useDictionaryState } from './DictionaryState';
 import { offlineDictionaryRepository } from './dictionary';
 import type { DictionaryRepository } from './dictionaryRepository';
 import { cachedSpeech, pruneSpeechCache, speechCacheSize } from './speech/speechCache';
-import { selectedLookupWord } from './lookupGesture';
 import { useReaderInteractions } from './useReaderInteractions';
 import { useAppLanguage } from './AppLanguage';
-import { PassageBody } from './PassageBody';
 import { ReaderHeaderContext, type ReaderHeaderState } from './ReaderHeader';
 import { ReaderViewportContext, type ReaderViewportState, type ScrollToPassage } from './ReaderViewport';
-import { ReaderPassageText } from './ReaderPassageText';
+import { ReaderPassagePage } from './ReaderPassagePage';
 import { useReaderAutoScroll } from './useReaderAutoScroll';
 import { useBookText } from './useBookText';
 import { BookCatalogContext, useBookCatalog, useBookCatalogState } from './useBookCatalog';
@@ -61,23 +49,14 @@ import { useBooksSession } from './BooksSession';
 import { createReadingProgressCoordinator } from './readingProgressCoordinator';
 import { sqliteReadingProgress, type ReadingProgressStore } from './readingProgressStore';
 import { chapterReadingProgress } from './readingProgress';
-import { palettes, parseAppearance, Background, ColorTheme, ReadingFontSize, Palette } from './readingAppearance';
-import { ProfileStateContext, type ProfileState } from './profileState';
+import { palettes, ColorTheme, Palette } from './readingAppearance';
+import { ProfileStateProvider, type ProfileState } from './profileState';
+import { useReadingAppearance } from './useReadingAppearance';
 import { useProfileNavigation } from './useProfileNavigation';
 
-function newImageId() { return `user-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
-function newImageSeed() { return Math.floor(Math.random() * 4294967295) || 1; }
-
-type UploadedImage = {id: string; filename: string; thumbFilename?: string};
-type Saved = Record<string, string>;
 type Screen = 'read' | 'chapters' | 'saved' | 'books';
 
 const EMPTY_CHAPTER_POSITIONS: Record<number, string> = {};
-
-function ReaderBottomArea({children, paddingBottom}: React.PropsWithChildren<{paddingBottom:number}>) {
-  if (Platform.OS === 'android') return <View style={{flex:0,paddingBottom}}>{children}</View>;
-  return <TabSafeAreaView edges={{bottom:true}} style={{flex:0,paddingBottom}}>{children}</TabSafeAreaView>;
-}
 
 export default function ReaderProvider({
   children, bookRepository = offlineBookRepository, dictionaryRepository = offlineDictionaryRepository, createVoiceSession, createProgressStore = sqliteReadingProgress,
@@ -112,48 +91,35 @@ export default function ReaderProvider({
     return () => { active = false; };
   }, []);
 
-  const [walkthroughSeen,setWalkthroughSeen] = useState(false);
-  const [walkthroughVisible,setWalkthroughVisible] = useState(false);
-  const [walkthroughSheetOpen,setWalkthroughSheetOpen] = useState(false);
-  const [walkthroughStep,setWalkthroughStep] = useState(0);
-  const [walkthroughSaving,setWalkthroughSaving] = useState(false);
   const readerView = useRef<React.ComponentRef<typeof View>>(null);
   const sharing = useRef(false);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const profileNavigation = useProfileNavigation();
   const {openSettingsPage,closeSettingsPage} = profileNavigation;
-  const [background, setBackground] = useState<Background>('images');
   const [tabStore] = useState(createTabStore);
   const setColorTheme = useCallback((colorTheme:ColorTheme) => {
     const current = tabStore.getSnapshot();
     if (current.colorTheme !== colorTheme) tabStore.update({...current,colorTheme});
   }, [tabStore]);
   const colorTheme = useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot, tabStore.getSnapshot).colorTheme;
-  const [imageSeed, setImageSeed] = useState(1);
-  const [chapterOverrides,setChapterOverrides] = useState<ChapterImageOverrides>({});
-  const [bookImageSeeds,setBookImageSeeds] = useState<BookImageSeeds>({});
-  const [shuffleMessage,setShuffleMessage] = useState('');
-  const shuffleMessageTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
-  useEffect(() => () => {if (shuffleMessageTimer.current) clearTimeout(shuffleMessageTimer.current);},[]);
-  const [pickerBookId,setPickerBookId] = useState(GITA_BOOK_ID);
-  const [pickerChapter,setPickerChapter] = useState(1);
-  const [chapterSearch,setChapterSearch] = useState('');
-  const [imagePickerReturn,setImagePickerReturn] = useState<'reading'|null>(null);
-  const [selectedImages, setSelectedImages] = useState<string[]>(() => gitaImages.map(image => image.id));
-  const [uploadedImages, setUploadedImages] = useState<UploadedImage[]>([]);
-  const [addingImages, setAddingImages] = useState(false);
-  const [imageTone, setImageTone] = useState<'color' | 'monochrome'>('color');
-  const [imageBlur, setImageBlur] = useState(0);
-  const imageFilters = useMemo<Filters>(() => {
-    const filters: Filters = [];
-    if (imageTone === 'monochrome') filters.push({name:'feColorMatrix',type:'saturate',values:[0]});
-    if (imageBlur > 0) filters.push({name:'feGaussianBlur',stdDeviation:imageBlur});
-    return filters;
-  }, [imageTone, imageBlur]);
-  const [fontSize, setFontSize] = useState<ReadingFontSize>(26);
+  const preferenceWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueuePreference = useCallback((write:()=>Promise<unknown>) => {
+    preferenceWrites.current = preferenceWrites.current.then(write)
+      .catch(() => Alert.alert(t("Setting could not be saved"), t("Please try selecting it again.")));
+  }, [t]);
+  const savePreference = useCallback((key:string, value:string) => {
+    enqueuePreference(() => saveAppSetting(key, value));
+  }, [enqueuePreference]);
+  const {
+    background, chooseBackground, chooseTheme, defaultImmersive, chooseDefaultImmersive, hydrateAppearance,
+    fontSize, chooseFontSize, imageTone, chooseImageTone, imageBlur, setImageBlur, commitImageBlur, imageFilters,
+    activeImages, bookImages, selectedImages, addingImages, toggleImage, addImages,
+    pickerBookId, setPickerBookId, pickerChapter, setPickerChapter, chapterSearch, setChapterSearch,
+    imagePickerReturn, setImagePickerReturn, chapterOverrides, updateChapterImage, imageForChapter,
+    shuffleMessage, setShuffleMessage, shuffleChapterImages,
+  } = useReadingAppearance({setColorTheme, enqueuePreference, savePreference, appLanguage, t});
   const colors = palettes[colorTheme];
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const bookImages = useMemo(() => [...gitaImages, ...uploadedImages.map(image => ({id:image.id, source:{uri:new File(Paths.document, 'book-backgrounds', image.filename).uri}, thumbnail:{uri:new File(Paths.document, 'book-backgrounds', image.thumbFilename ?? image.filename).uri}}))], [uploadedImages]);
   const [screen, setScreen] = useState<Screen>('books');
   const bookCatalog = useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
   const {books, installedBooks} = useBookCatalogState(bookCatalog, state => state.library);
@@ -161,7 +127,6 @@ export default function ReaderProvider({
   const startupBooks = useRef(books);
 
   const [immersive, setImmersive] = useState(false);
-  const [defaultImmersive, setDefaultImmersive] = useState(false);
   function changeImmersive(value:boolean) {if (value===immersive) return; LayoutAnimation.easeInEaseOut(); setImmersive(value);}
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<(Omit<TranslationReport, 'message'> & { reference: string }) | null>(null);
@@ -176,14 +141,7 @@ export default function ReaderProvider({
   const index = reading.previewPosition ?? reading.position;
   const activeBook = books.find(book => book.id === activeBookId) ?? books[0];
   const {passages, chapters} = activeBook;
-  // The selected pool and uploaded photos are shared by all books.
-  const activeImages = useMemo(() => bookImages.filter(image => selectedImages.includes(image.id)), [bookImages, selectedImages]);
   const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
-  const preferenceWrites = useRef<Promise<void>>(Promise.resolve());
-  const savePreference = useCallback((key: string, value: string) => {
-    preferenceWrites.current = preferenceWrites.current.then(() => saveAppSetting(key, value))
-      .catch(() => Alert.alert(t("Setting could not be saved"), t("Please try selecting it again.")));
-  }, [t]);
   const {
     hydrate:hydratePlayback, autoScrollEnabled, setAutoScrollEnabled, autoScrollSeconds, setAutoScrollSeconds,
     backgroundReadingAudio, setBackgroundReadingAudio, musicDefaultEnabled, setMusicDefaultEnabled,
@@ -225,16 +183,6 @@ export default function ReaderProvider({
   useEffect(() => {const timer=setTimeout(() => {try {pruneSpeechCache(); setSpeechCacheBytes(speechCacheSize());} catch { /* Cache is optional. */ }},0); return () => clearTimeout(timer);}, [pathname]);
   const narrationPlayer = useAudioPlaylist({ updateInterval: 250 });
   const narrationPreparing = usePlaybackStatus(narrationPlayer, isNarrationPreparing);
-  const [downloadedMusic,setDownloadedMusic] = useState<Record<string,boolean>>(() => Object.fromEntries(MUSIC_TRACKS.map(track => [track.id,musicDownloaded(track)])));
-  const [musicDownloads,setMusicDownloads] = useState<Record<string,number>>({});
-  const [musicDragging,setMusicDragging] = useState(false);
-  const previewScope=`${pathname}:${profileNavigation.isWideIPad ? profileNavigation.stackKey : ''}`;
-  const [previewState,setPreviewState] = useState<{id:string;scope:string} | null>(null);
-  const previewMusic=previewState?.scope===previewScope ? previewState.id : null;
-  const setPreviewMusic=useCallback((id:string | null) => setPreviewState(id ? {id,scope:previewScope} : null),[previewScope]);
-  const musicRowLayouts=useRef<Record<string,{y:number;height:number}>>({});
-  const musicQueue = useMemo(() => musicOrder.filter(id => downloadedMusic[id]),[musicOrder,downloadedMusic]);
-  const playableMusic = useMemo(() => musicQueue.filter(id => !musicExcluded.includes(id)),[musicQueue,musicExcluded]);
   const [appActive, setAppActive] = useState(AppState.currentState == null || AppState.currentState === 'active');
   const backgroundPlaybackAvailable = Platform.OS !== 'web' &&
     typeof narrationPlayer.setRemotePlaybackCompanion === 'function' &&
@@ -242,22 +190,18 @@ export default function ReaderProvider({
   const nativeBackgroundAudio = backgroundPlaybackAvailable && backgroundReadingAudio;
   const readingAudioAllowed = appActive || nativeBackgroundAudio;
   const readingOpen = screen === 'read' && pathname === '/reader';
-  const {pause:pauseMusic, retryPlayback, setMusicError, hasTrack, musicFailed, waitingForMusic} = useMusicPlayback({
-    playableMusic, narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
-    remoteReadingPaused, readingOpen, appActive, ready, musicEnabled, playThroughoutApp, previewMusic,
+  const {
+    downloadedMusic, musicDownloads, musicDragging, setMusicDragging, previewScope,
+    previewMusic, setPreviewMusic, setPreviewState, musicRowLayouts, musicQueue,
+    pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic,
+    installMusic, deleteMusic, shuffleMusic, selectMusic, dropMusic, reorderMusic,
+  } = useMusicLibrary({
+    previewScope:`${pathname}:${profileNavigation.isWideIPad ? profileNavigation.stackKey : ''}`,
+    musicOrder, musicExcluded, saveMusicOrder, saveMusicExcluded, selectCurrentMusic, appLanguage, t,
+    narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
+    remoteReadingPaused, readingOpen, appActive, ready, musicEnabled, playThroughoutApp,
     musicVolume, narrating, currentMusic, setCurrentMusic,
   });
-
-  const retryMusic = useCallback(() => {
-    const trackAvailable = hasTrack(currentMusic);
-    if (currentMusic !== DEFAULT_MUSIC_ID && !trackAvailable) {
-      setDownloadedMusic(current => ({ ...current, [currentMusic]: false }));
-      setCurrentMusic(DEFAULT_MUSIC_ID);
-      Alert.alert(appLanguage === 'hi' ? 'गीत उपलब्ध नहीं है' : 'Track unavailable', appLanguage === 'hi' ? 'कृपया इसे फिर से डाउनलोड करें।' : 'Please download it again.');
-      return;
-    }
-    retryPlayback();
-  }, [appLanguage, currentMusic, hasTrack, retryPlayback, setCurrentMusic]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
@@ -266,9 +210,7 @@ export default function ReaderProvider({
 
 
 
-  const [saved, setSaved] = useState<Saved>({});
-  const [notes, setNotes] = useState<Record<string,string>>({});
-  const pendingLikes = useRef(new Set<string>());
+  const {saved, notes, editing, setEditing, hydrateAnnotations, toggle, saveNote} = useAnnotations(ready, t);
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const {readText, duringChange, clearText, textWindow, windowRows, currentText, currentPassage, savedText, bookTextError} =
     useBookText({repository:bookRepository, book:activeBook, position:index, edition:installedBooks[activeBookId], ready,
@@ -279,16 +221,12 @@ export default function ReaderProvider({
   }), [bookRepository,duringChange,clearText,refreshInstalled]);
   const clearBookInfo = useCallback(() => setBookInfo(null), []);
   const textReady = !!currentText;
-  useEffect(() => {
-    if (!walkthroughVisible || walkthroughSeen || screen !== 'read' || pathname !== '/reader' || !textReady) return;
-    // Let the reader and its navigation transition become visible before the guide appears.
-    const timer=setTimeout(() => setWalkthroughSheetOpen(true), 700);
-    return () => clearTimeout(timer);
-  },[walkthroughVisible,walkthroughSeen,screen,pathname,textReady]);
+  const {walkthroughVisible,walkthroughSheetOpen,walkthroughStep,walkthroughSaving,setWalkthroughStep,
+    finishWalkthrough,resetWalkthrough,hydrateWalkthrough,offerWalkthrough}
+    = useReaderWalkthrough({ready, readingOpen, textReady, appLanguage});
   const [progress] = useState(createReadingProgressCoordinator);
   const {allPositions:positionsByBook,allLast:lastByBook} = useSyncExternalStore(progress.subscribe,progress.getSnapshot,progress.getSnapshot);
   const chapterPositions = positionsByBook[activeBook.id] ?? EMPTY_CHAPTER_POSITIONS;
-  const [editing, setEditing] = useState<string | null>(null);
   const {pinching, selectedWord, clearSelection, resetWordTap, protectSelection, selectPassageWord,
     copySelection, cancelPendingLanguageTap, suppressPassageTap, passageTouches, surfaceTouches} = useReaderInteractions({
     enabled:screen==='read' && isBooksActive && !readerMenuOpen && !dictionaryOpen,
@@ -305,10 +243,7 @@ export default function ReaderProvider({
       removeRetiredMusic();
       const database = await openAppDatabase();
       db.current = database;
-      const rows = await database.getAllAsync<{id: string; note: string}>('SELECT id, note FROM saves');
-      const noteRows = await database.getAllAsync<{id:string;note:string}>('SELECT id, note FROM verse_notes');
-      setSaved(Object.fromEntries(rows.map(row => [row.id, row.note])));
-      setNotes(Object.fromEntries(noteRows.map(row => [row.id,row.note])));
+      await hydrateAnnotations(database);
       const savedBook = await database.getFirstAsync<{value: string}>("SELECT value FROM settings WHERE key = 'active-book'");
       const selectedBook = startupBooks.current.find(book => book.id === savedBook?.value) ?? startupBooks.current[0];
       const loadedProgress = await createProgressStore(database).load();
@@ -321,207 +256,29 @@ export default function ReaderProvider({
       const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'books-sync-banner-dismissed', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
       const values = Object.fromEntries(appearanceRows.map(row => [row.key, row.value]));
       setVoiceSettings(values['voice-selections']);
-      setWalkthroughSeen(readerWalkthroughSeen(values[READER_WALKTHROUGH_KEY]));
+      hydrateWalkthrough(values['reader-walkthrough-seen']);
       setSyncBannerDismissed(values['books-sync-banner-dismissed'] === 'true');
-      setDefaultImmersive(values['default-fullscreen'] === 'true');
       hydratePlayback(values);
-      const appearance = parseAppearance(values.background, values['font-size'], values['color-theme']);
-      setBackground(appearance.background); setFontSize(appearance.fontSize); setColorTheme(appearance.colorTheme);
-      if (values['image-tone'] === 'color' || values['image-tone'] === 'monochrome') setImageTone(values['image-tone']);
-      const savedBlur = values['image-blur'] === undefined ? NaN : Number(values['image-blur']);
-      if (Number.isInteger(savedBlur) && savedBlur >= 0 && savedBlur <= 8) setImageBlur(savedBlur);
-      if (values['chapter-background-overrides']) setChapterOverrides(parseChapterImageOverrides(values['chapter-background-overrides']));
-      if (values['chapter-background-seeds']) setBookImageSeeds(parseBookImageSeeds(values['chapter-background-seeds']));
-      if (values['gita-backgrounds']) {
-        try {
-          const data = JSON.parse(values['gita-backgrounds']) as {seed?: unknown; selected?: unknown; uploaded?: unknown};
-          const uploads: UploadedImage[] = Array.isArray(data.uploaded) ? data.uploaded.filter((image): image is UploadedImage => !!image && typeof image.id === 'string' && typeof image.filename === 'string' && /^[a-zA-Z0-9._-]+$/.test(image.filename) && Platform.OS !== 'web' && new File(Paths.document, 'book-backgrounds', image.filename).exists).map(image => ({id:image.id, filename:image.filename, thumbFilename:typeof image.thumbFilename === 'string' && /^[a-zA-Z0-9._-]+$/.test(image.thumbFilename) && new File(Paths.document, 'book-backgrounds', image.thumbFilename).exists ? image.thumbFilename : undefined})) : [];
-          const valid = new Set([...gitaImages.map(image => image.id), ...uploads.map(image => image.id)]);
-          const selected = Array.isArray(data.selected) ? data.selected.filter((id): id is string => typeof id === 'string' && valid.has(id)) : [];
-          if (typeof data.seed === 'number' && Number.isFinite(data.seed)) setImageSeed(data.seed);
-          setUploadedImages(uploads);
-          if (selected.length) setSelectedImages(selected);
-        } catch { /* Reset invalid image preferences to the bundled collection. */ }
-      } else {
-        const seed = newImageSeed();
-        setImageSeed(seed);
-        await saveAppSetting('gita-backgrounds', JSON.stringify({seed, selected:gitaImages.map(image => image.id), uploaded:[]}));
-      }
+      await hydrateAppearance(values);
       setReady(true);
     } catch { Alert.alert(t("Unable to open local storage"), t("Please restart the app and try again.")); }
-  })(); }, [t, createProgressStore, setColorTheme, progress, session, hydratePlayback]);
+  })(); }, [t, createProgressStore, progress, session, hydratePlayback, hydrateWalkthrough, hydrateAnnotations, hydrateAppearance]);
 
   const setting = saveAppSetting;
-  async function installMusic(track:MusicTrack) {
-    if (musicDownloads[track.id]!==undefined || musicDownloaded(track)) return;
-    setMusicDownloads(current => ({...current,[track.id]:0}));
-    try {
-      await downloadMusic(track,progress => setMusicDownloads(current => ({...current,[track.id]:progress})));
-      setDownloadedMusic(current => ({...current,[track.id]:true}));
-    } catch (error) {Alert.alert(appLanguage==='hi'?'संगीत डाउनलोड नहीं हो सका':'Could not download music',error instanceof Error ? error.message : t('Please try again.'));}
-    finally {setMusicDownloads(current => {const next={...current}; delete next[track.id]; return next;});}
-  }
-  function deleteMusic(track:MusicTrack) {
-    try {
-      if (previewMusic===track.id) setPreviewMusic(null);
-      removeMusic(track);
-      const nextExcluded=musicExcluded.filter(id => id!==track.id);
-      const remaining=musicQueue.filter(id => id!==track.id && !nextExcluded.includes(id));
-      if (!remaining.length) {
-        const included=nextExcluded.filter(id => id!==DEFAULT_MUSIC_ID); saveMusicExcluded(included);
-      } else if (nextExcluded.length!==musicExcluded.length) {saveMusicExcluded(nextExcluded);}
-      if (currentMusic===track.id) {const next=remaining[0] ?? DEFAULT_MUSIC_ID; selectCurrentMusic(next);}
-      setDownloadedMusic(current => ({...current,[track.id]:false}));
-    } catch {Alert.alert(appLanguage==='hi'?'संगीत हटाया नहीं जा सका':'Could not remove music',t('Please try again.'));}
-  }
-  function shuffleMusic() {
-    const order = shuffleSelectedMusic(musicOrder, playableMusic);
-    saveMusicOrder(order);
-    const first = order.find(id => playableMusic.includes(id));
-    if (first) {
-      setMusicError(false);
-      selectCurrentMusic(first);
-    }
-  }
-  function selectMusic(track:MusicTrack) {
-    const id=track.id;
-    if (!musicDownloaded(track)) {setDownloadedMusic(current => ({...current,[id]:false})); Alert.alert(appLanguage==='hi'?'गीत उपलब्ध नहीं है':'Track unavailable',appLanguage==='hi'?'कृपया इसे फिर से डाउनलोड करें।':'Please download it again.'); return;}
-    const next=toggleShuffleExclusion(musicExcluded,id,musicQueue);
-    if (!next) {Alert.alert(appLanguage==='hi'?'एक गीत चुनें':'Keep one track',appLanguage==='hi'?'कम से कम एक गीत चुनें।':'Choose at least one track.'); return;}
-    saveMusicExcluded(next);
-    if (next.includes(currentMusic)) {const first=musicQueue.find(item => !next.includes(item)); if (first) {setMusicError(false); selectCurrentMusic(first);}}
-  }
-  const reorderMusicTo=useCallback((id:string,target:string) => {
-    if (id===target) return;
-    const next=moveAvailableMusic(musicOrder,musicQueue,id,target); saveMusicOrder(next);
-    const title=MUSIC_TRACKS.find(track => track.id===id)?.title ?? id;
-    AccessibilityInfo.announceForAccessibility(`${title}: ${appLanguage==='hi'?'क्रम':'position'} ${next.filter(item => musicQueue.includes(item)).indexOf(id)+1} / ${musicQueue.length}`);
-  },[musicOrder,musicQueue,appLanguage,saveMusicOrder]);
-  const reorderMusic=useCallback((id:string, direction:-1|1) => {
-    const index=musicQueue.indexOf(id); const target=musicQueue[index+direction];
-    if (target) reorderMusicTo(id,target);
-  },[musicQueue,reorderMusicTo]);
-  const dropMusic=useCallback((id:string,dy:number) => {
-    const target=musicDropTarget(musicQueue,musicRowLayouts.current,id,dy);
-    reorderMusicTo(id,target);
-  },[musicQueue,reorderMusicTo]);
-  async function finishWalkthrough() {
-    if (walkthroughSeen || walkthroughSaving || !db.current) return;
-    setWalkthroughSaving(true);
-    try {
-      await saveAppSetting(READER_WALKTHROUGH_KEY,'true');
-      setWalkthroughSeen(true); setWalkthroughVisible(false); setWalkthroughSheetOpen(false);
-    } catch {Alert.alert(appLanguage==='hi'?'सहेजा नहीं जा सका':'Could not save',appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.');}
-    finally {setWalkthroughSaving(false);}
-  }
-  async function resetWalkthrough(kind:'reader'|'prashnavali') {
-    if (walkthroughSaving || !db.current) return;
-    setWalkthroughSaving(true);
-    try {
-      await saveAppSetting(kind==='reader' ? READER_WALKTHROUGH_KEY : PRASHNAVALI_WALKTHROUGH_KEY,'false');
-      if (kind==='reader') setWalkthroughSeen(false);
-      Alert.alert(appLanguage==='hi'?'परिचय रीसेट हो गया':'Walkthrough reset',kind==='reader' ? (appLanguage==='hi'?'अगली बार पुस्तक खोलने पर परिचय दिखाई देगा।':'The walkthrough will appear the next time you open a book.') : (appLanguage==='hi'?'अगली बार प्रश्नावली खोलने पर परिचय दिखाई देगा।':'The walkthrough will appear the next time you open Prashnavali.'));
-    } catch {Alert.alert(appLanguage==='hi'?'रीसेट नहीं हो सका':'Could not reset',appLanguage==='hi'?'कृपया फिर प्रयास करें।':'Please try again.');}
-    finally {setWalkthroughSaving(false);}
-  }
-  function saveImagePreferences(selected: string[], uploaded: UploadedImage[], seed=imageSeed) {
-    savePreference('gita-backgrounds', JSON.stringify({seed, selected, uploaded}));
-  }
-  function openChapterImages(origin:'reading'|null) {
-    setPickerBookId(activeBook.id); setPickerChapter(passages.at(index)?.chapter ?? 1);
-    setChapterSearch(''); setShuffleMessage(''); setImagePickerReturn(origin); setReaderMenuOpen(false); if (origin===null && !profileNavigation.isWideIPad) router.navigate({pathname:'/settings/[page]',params:{page:'chapter-images'}}); else openSettingsPage('chapter-images');
-  }
-  function updateChapterImage(id:string|null) {
-    const key=chapterImageKey(pickerBookId,pickerChapter);
-    const next={...chapterOverrides};
-    if (id===null) delete next[key]; else next[key]=id;
-    setChapterOverrides(next); savePreference('chapter-background-overrides',JSON.stringify(next));
-    if (id!==null && background!=='images') {setBackground('images'); savePreference('background','images');}
-  }
-  function showShuffleMessage(message:string) {
-    if (shuffleMessageTimer.current) clearTimeout(shuffleMessageTimer.current);
-    setShuffleMessage(message); AccessibilityInfo.announceForAccessibility(message);
-    shuffleMessageTimer.current=setTimeout(() => setShuffleMessage(''),3500);
-  }
-  function shuffleChapterImages(book:Book, preferredChapter?:number) {
-    const chapter=book.chapters.find(item => item.number===preferredChapter) ?? book.chapters[0];
-    if (!chapter || !activeImages.length) return;
-    const previous=bookImageSeeds[book.id] ?? imageSeed;
-    const current=chapterBackground(bookImages,activeImages,book.id,chapter.number,previous,chapterOverrides);
-    const seed=shuffledBookSeed(activeImages,previous,chapter.number,newImageSeed(),current?.id) ?? previous;
-    const nextSeeds={...bookImageSeeds,[book.id]:seed};
-    const nextOverrides=clearBookImageOverrides(chapterOverrides,book.id);
-    // Persist the new order and cleared choices together, after earlier preference writes.
-    preferenceWrites.current=preferenceWrites.current.then(async () => {
-      if (!db.current) throw new Error('Settings unavailable');
-      await writeAppDatabase(db => db.runAsync('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?),(?,?)','chapter-background-seeds',JSON.stringify(nextSeeds),'chapter-background-overrides',JSON.stringify(nextOverrides)));
-    }).catch(() => Alert.alert(t("Setting could not be saved"),t("Please try selecting it again.")));
-    setBookImageSeeds(nextSeeds); setChapterOverrides(nextOverrides);
-    showShuffleMessage(activeImages.length<2 ? (appLanguage==='hi'?'केवल एक चित्र चुना गया है।':'Only one image is selected.') : background!=='images' ? (appLanguage==='hi'?'चित्र बदल गए। देखने के लिए पृष्ठभूमि चित्र चालू करें।':'Images shuffled. Turn on image backgrounds to see them.') : (appLanguage==='hi'?`${t(book.title)} के सभी चित्र बदल दिए गए।`:`${t(book.title)} chapter images shuffled.`));
-  }
-  function toggleImage(id: string) {
-    const next = selectedImages.includes(id) ? selectedImages.filter(value => value !== id) : [...selectedImages, id];
-    if (!next.length) { Alert.alert(t("Choose an image"), t("Keep at least one image selected.")); return; }
-    setSelectedImages(next); saveImagePreferences(next, uploadedImages);
-  }
-  async function addImages() {
-    if (addingImages) return;
-    if (Platform.OS === 'web') { Alert.alert(t("Use the mobile app"), t("Adding your own images is available on iPhone and Android.")); return; }
-    setAddingImages(true);
-    const copied: File[] = [];
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsMultipleSelection:true,quality:1});
-      if (result.canceled) return;
-      const directory = new Directory(Paths.document, 'book-backgrounds');
-      directory.create({idempotent:true,intermediates:true});
-      const additions: UploadedImage[] = [];
-      for (const asset of result.assets) {
-        const id = newImageId();
-        // Bound dimensions while decoding, so high-resolution photos do not fill memory.
-        const keepTransparency = asset.mimeType === 'image/png' || /\.png$/i.test(asset.fileName ?? '');
-        const context = ImageManipulator.manipulate(asset.uri, {maxWidth:1920,maxHeight:1920});
-        let fullUri: string;
-        try {
-          const rendered = await context.renderAsync();
-          try { fullUri = (await rendered.saveAsync({compress:0.8,format:keepTransparency ? SaveFormat.PNG : SaveFormat.JPEG})).uri; }
-          finally { rendered.release(); }
-        } finally { context.release(); }
-        const thumbContext = ImageManipulator.manipulate(fullUri, {maxWidth:240,maxHeight:360});
-        let thumbUri: string;
-        try {
-          const rendered = await thumbContext.renderAsync();
-          try { thumbUri = (await rendered.saveAsync({compress:0.75,format:keepTransparency ? SaveFormat.PNG : SaveFormat.JPEG})).uri; }
-          finally { rendered.release(); }
-        } finally { thumbContext.release(); }
-        const extension = keepTransparency ? 'png' : 'jpg';
-        const destination = new File(directory, `${id}.${extension}`);
-        const thumbnail = new File(directory, `${id}-thumb.${extension}`);
-        copied.push(destination); await new File(fullUri).copy(destination);
-        copied.push(thumbnail); await new File(thumbUri).copy(thumbnail);
-        additions.push({id, filename:destination.name, thumbFilename:thumbnail.name});
-      }
-      const nextUploaded = [...uploadedImages, ...additions];
-      const nextSelected = [...selectedImages, ...additions.map(image => image.id)];
-      setUploadedImages(nextUploaded); setSelectedImages(nextSelected); saveImagePreferences(nextSelected, nextUploaded);
-    } catch {
-      for (const file of copied) { try { if (file.exists) file.delete(); } catch { /* Ignore cleanup errors. */ } }
-      Alert.alert(t("Could not add images"), t("Please try choosing your photos again."));
-    } finally { setAddingImages(false); }
-  }
-  async function toggle(p: Passage) {
-    if (!db.current || pendingLikes.current.has(p.id)) return;
-    pendingLikes.current.add(p.id);
-    try {
-      if (Object.hasOwn(saved, p.id)) {
-        await writeAppDatabase(database => database.runAsync('DELETE FROM saves WHERE id = ?', p.id));
-        setSaved(current => {const next={...current}; delete next[p.id]; return next;});
-      } else {
-        await writeAppDatabase(database => database.runAsync('INSERT OR IGNORE INTO saves (id, note) VALUES (?, ?)', p.id, ''));
-        setSaved(current => ({...current,[p.id]:''}));
-      }
-    } catch {Alert.alert(t("Could not save"),t("Please try again."));}
-    finally {pendingLikes.current.delete(p.id);}
-  }
+  const openChapterImages = useCallback((origin:'reading'|null) => {
+    const {position, previewPosition} = session.getSnapshot();
+    setPickerBookId(activeBook.id);
+    setPickerChapter(passages.at(previewPosition ?? position)?.chapter ?? 1);
+    setChapterSearch('');
+    setShuffleMessage('');
+    setImagePickerReturn(origin);
+    setReaderMenuOpen(false);
+    if (origin===null && !profileNavigation.isWideIPad) {
+      router.navigate({pathname:'/settings/[page]',params:{page:'chapter-images'}});
+    } else openSettingsPage('chapter-images');
+  }, [session,activeBook.id,passages,setPickerBookId,setPickerChapter,setChapterSearch,setShuffleMessage,
+    setImagePickerReturn,setReaderMenuOpen,profileNavigation.isWideIPad,router,openSettingsPage]);
+
   useEffect(() => {
     const database = db.current;
     if (!ready || !appActive || !translationReportsEnabled || !database) return;
@@ -557,20 +314,6 @@ export default function ReaderProvider({
   }
 
   function openNote(id:string) {setEditing(id); router.push('/note-editor');}
-  async function saveNote(note:string):Promise<boolean> {
-    if (!editing || !db.current) return false;
-    try {
-      const id=editing;
-      if (note.trim()) {
-        await writeAppDatabase(database => database.runAsync('INSERT OR REPLACE INTO verse_notes (id,note) VALUES (?,?)',id,note));
-        setNotes(current => ({...current,[id]:note}));
-      } else {
-        await writeAppDatabase(database => database.runAsync('DELETE FROM verse_notes WHERE id = ?',id));
-        setNotes(current => {const next={...current}; delete next[id]; return next;});
-      }
-      return true;
-    } catch {Alert.alert(t("Could not save"),t("Please try again.")); return false;}
-  }
   const profileUserId = profile?.userId;
   const {readingSyncEnabled, setReadingSync} = useReadingPositionSync({
     db, ready, appActive, profileUserId, books, setting, createProgressStore,
@@ -874,7 +617,7 @@ export default function ReaderProvider({
     } else {
       router.push('/reader');
     }
-    if (!walkthroughSeen) {setWalkthroughStep(0); setWalkthroughSheetOpen(false); setWalkthroughVisible(true);}
+    offerWalkthrough();
     savePreference('active-book', book.id);
   }
   async function installBook(book:Book, startReading = false, edition = availableEdition(book.id)) {
@@ -935,8 +678,8 @@ export default function ReaderProvider({
     })(),
   })), [chapters, passages, chapterPositions, activeBook.progressUnit, appLanguage, localChapter, localProgress]);
   const useBookImages = background === 'images';
-  const currentBackground = chapterBackground(bookImages,activeImages,activeBook.id,passages.at(index)?.chapter ?? 1,bookImageSeeds[activeBook.id] ?? imageSeed,chapterOverrides);
-  const pickerBackground = chapterBackground(bookImages,activeImages,pickerBookId,pickerChapter,bookImageSeeds[pickerBookId] ?? imageSeed,chapterOverrides);
+  const currentBackground = imageForChapter(activeBook.id,passages.at(index)?.chapter ?? 1);
+  const pickerBackground = imageForChapter(pickerBookId,pickerChapter);
   const musicRequested = musicEnabled && (readingOpen || playThroughoutApp);
   const toggleReadingMusic = useCallback(() => {
     cancelPendingLanguageTap();
@@ -972,8 +715,8 @@ export default function ReaderProvider({
     "music":{musicDragging,musicDefaultEnabled,setMusicDefaultEnabled,musicEverywhere,setMusicEverywhere,musicVolume,setMusicVolume,shuffleMusic,musicQueue,musicOrder,downloadedMusic,musicDownloads,musicExcluded,selectMusic,musicRowLayouts,dropMusic,reorderMusic,setMusicDragging,previewMusic,setPreviewMusic,setPreviewState,previewScope,installMusic},
     "chapter-select":{chapterSearch,setChapterSearch,pickerBook,pickerChapter,setPickerChapter,closeSettingsPage,localChapter},
     "chapter-images":{pickerBook,imagePickerReturn,books,pickerBookId,setPickerBookId,setPickerChapter,setShuffleMessage,setChapterSearch,openSettingsPage,pickerChapter,localChapter,pickerBackground,chapterOverrides,updateChapterImage,bookImages,shuffleChapterImages,shuffleMessage},
-    "reading":{defaultImmersive,setDefaultImmersive,savePreference,fontSize,setFontSize,background,setBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,setImageTone,setImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages},
-    "appearance":{colorTheme,setColorTheme,savePreference,background,setBackground},
+    "reading":{defaultImmersive,chooseDefaultImmersive,fontSize,chooseFontSize,background,chooseBackground,colorTheme,openChapterImages,imageTone,imageBlur,currentBackground,imageFilters,chooseImageTone,setImageBlur,commitImageBlur,bookImages,selectedImages,toggleImage,addingImages,addImages},
+    "appearance":{colorTheme,chooseTheme},
   };
 
   function switchReadingLanguage() {
@@ -1030,7 +773,7 @@ export default function ReaderProvider({
     bookActions,
     onBookAction(id) {
       setReaderMenuOpen(false);
-      if (id==='like') void toggle(currentPassage);
+      if (id==='like') void toggle(currentPassage.id);
       else if (id==='note') openNote(currentPassage.id);
       else if (id==='report') openTranslationReport();
       else if (id==='saved') {savedFromReaderMenu.current=false; setScreen('saved'); router.push('/saved');}
@@ -1072,23 +815,19 @@ export default function ReaderProvider({
     attachScroll, passages, viewportKey:`${activeBook.id}-${readerHeight}-${width}`, pageHeight:readerHeight,
     scrollEnabled:sharingId === null && !pinching && !chapterScrubbing, textWindow,
     scrolling:setScrollingPassages, commitPosition:rememberPosition,
-    renderPassage:({item:metadata, index:rowIndex}:{item:Passage;index:number}) => { const loaded = windowRows[rowIndex] ? {...metadata,...windowRows[rowIndex]} : metadata; const item = loaded; const loading = !windowRows[rowIndex]; return <View {...passageTouches(item.id,rowIndex===index)} style={[styles.page, useBookImages && styles.transparentPage, {height: readerHeight,paddingTop:immersive ? Math.max(24,insets.top+12) : 24,paddingBottom:Math.max(24,insets.bottom+12)}]}>
-        {loading && <View style={{position:'absolute',alignSelf:'center',top:'45%'}}>{bookTextError ? <Text style={{color:colors.muted}}>{t("Could not load this passage. Please reopen the book.")}</Text> : <ActivityIndicator color={colors.accent}/>}</View>}
-
-        <PassageBody key={`${item.id}-${language}-${fontSize}-${width}-${fontScale}-${loading}`} active={rowIndex===index} registerNavigation={registerContinuation} onPartChange={onContinuationChange} text={item[language]} fontSize={fontSize} pageContentHeight={Math.max(0,readerHeight-2*(immersive ? Math.max(24,insets.top+12) : 24))} textStyle={[styles.passage, useBookImages && styles.imagePassage]} continuationColor={useBookImages ? '#ffffff' : colors.muted}
-          renderText={(chunk, offset, size) => <ReaderPassageText accessibilityLabel={chunk} accessibilityHint={t("Use the copy passage action to copy all text.")} accessibilityActions={[{name:'copyPassage', label:t("Copy passage")},{name:'toggleImmersive',label:immersive ? (appLanguage==='hi'?'रीडिंग नियंत्रण दिखाएँ':'Show reading controls') : (appLanguage==='hi'?'पूर्ण स्क्रीन में पढ़ें':'Read full screen')}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'toggleImmersive') changeImmersive(!immersive); if (event.nativeEvent.actionName === 'copyPassage') void Clipboard.setStringAsync(item[language]).catch(() => Alert.alert(t("Could not copy text"), t("Please try again.")));}} selectable={true} style={[styles.passage, useBookImages && styles.imagePassage, {fontSize:size,lineHeight:Math.round(size*1.5)}]}
-            chunk={chunk} offset={offset} interactive={rowIndex===index}
-            selection={selectedWord?.passageId === item.id && selectedWord.language === language ? selectedWord : undefined}
-            highlight={{background:colors.accent, foreground:colors.onAccent}}
-            onSelectWord={(segment, x, y) => selectPassageWord(item, segment, x, y, Date.now())}/>}
-          renderTools={() => selectedWord?.passageId === item.id && selectedWord.language === language && sharingId !== item.id && <View style={styles.selectionTools}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t("Copy selected text")} onPress={() => void copySelection(item, Date.now())} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Copy")}</Text></Pressable>
-            {selectedLookupWord(item[language], selectedWord.start, selectedWord.end) && <Pressable accessibilityRole="button" onPress={() => {protectSelection(); const word = selectedLookupWord(item[language], selectedWord.start, selectedWord.end); if (word) void showWord(word, language);}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Look up")}</Text></Pressable>}
-            <Pressable accessibilityRole="button" accessibilityLabel={t("Clear selection")} onPress={() => {clearSelection();}} style={styles.selectionButton}><Text style={styles.selectionButtonText}>{t("Done")}</Text></Pressable>
-            <Text style={styles.selectionHint}>{t("Tap another word to extend")}</Text>
-          </View>} />
-        {!immersive && <ReaderBottomArea paddingBottom={Platform.OS === 'web' ? 0 : Math.max(insets.bottom,16)}><View style={styles.pageBottom}><View pointerEvents={scrollingPassages || chapterScrubbing ? 'none' : 'auto'} accessibilityElementsHidden={scrollingPassages || chapterScrubbing} importantForAccessibility={scrollingPassages || chapterScrubbing ? 'no-hide-descendants' : 'auto'} onTouchStart={suppressPassageTap} style={[styles.actions,{marginBottom:72},(sharingId === item.id || scrollingPassages || chapterScrubbing) && styles.hiddenActions]}><Pressable accessibilityRole="button" accessibilityLabel={Object.hasOwn(saved,item.id) ? (appLanguage==='hi'?'पसंद हटाएँ':'Unlike verse') : (appLanguage==='hi'?'पसंद करें':'Like verse')} accessibilityState={{selected:Object.hasOwn(saved,item.id)}} onPress={() => void toggle(item)} style={styles.action}><Svg width={22} height={22} viewBox="0 0 24 24" fill={Object.hasOwn(saved,item.id)?colors.accent:'none'} stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></Svg></Pressable><Pressable accessibilityRole="button" accessibilityLabel={notes[item.id] ? (appLanguage==='hi'?'नोट बदलें':'Edit note') : (appLanguage==='hi'?'नोट लिखें':'Write a note')} onPress={() => openNote(item.id)} style={styles.action}><SymbolView name={{ios:notes[item.id]?'bubble.left.fill':'bubble.left',android:notes[item.id]?'chat_bubble':'chat_bubble_outline',web:notes[item.id]?'chat_bubble':'chat_bubble_outline'}} tintColor={colors.accent} size={22}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("Share passage image")} accessibilityState={{busy:sharingId===item.id}} disabled={sharingId!==null || loading} onPress={() => void sharePassage(item)} style={styles.action}><SymbolView name={{ios:'paperplane',android:'send',web:'send'}} tintColor={colors.accent} size={22}/></Pressable></View></View></ReaderBottomArea>}
-      </View>; },
+    renderPassage:({item:metadata, index:rowIndex}) => {
+      const text = windowRows[rowIndex];
+      return <ReaderPassagePage item={text ? {...metadata,...text} : metadata} loading={!text}
+        active={rowIndex===index} language={language} colors={colors} height={readerHeight}
+        fontSize={fontSize} width={width} fontScale={fontScale} immersive={immersive} useBookImages={useBookImages}
+        bookTextError={bookTextError} sharingId={sharingId} actionsHidden={scrollingPassages || chapterScrubbing}
+        saved={Object.hasOwn(saved,metadata.id)} hasNote={!!notes[metadata.id]}
+        registerContinuation={registerContinuation} onContinuationChange={onContinuationChange}
+        passageTouches={passageTouches} selectedWord={selectedWord} selectPassageWord={selectPassageWord}
+        copySelection={copySelection} protectSelection={protectSelection} clearSelection={clearSelection}
+        suppressPassageTap={suppressPassageTap} showWord={showWord} changeImmersive={changeImmersive}
+        toggle={toggle} openNote={openNote} sharePassage={sharePassage}/>;
+    },
     chapterControl:!immersive && (() => {
         const item=passages.at(index);
         if (!item) return null;
@@ -1140,7 +879,7 @@ export default function ReaderProvider({
     <TabStateContext.Provider value={tabStore}>
       <MusicControlContext.Provider value={musicControlState}>
         <ReaderHeaderContext.Provider value={headerState}>
-          <ProfileStateContext.Provider value={profileState}>
+          <ProfileStateProvider value={profileState}>
             <DictionaryContext.Provider value={dictionary}>
               <BookCatalogContext.Provider value={bookCatalog}>
                 <BookTransfersContext.Provider value={bookTransfers}>
@@ -1166,10 +905,10 @@ export default function ReaderProvider({
                 </BookTransfersContext.Provider>
               </BookCatalogContext.Provider>
             </DictionaryContext.Provider>
-          </ProfileStateContext.Provider>
+          </ProfileStateProvider>
         </ReaderHeaderContext.Provider>
       </MusicControlContext.Provider>
     </TabStateContext.Provider>
   );
 }
-const createStyles = (colors: Palette) => StyleSheet.create({loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},transparentPage:{backgroundColor:'transparent'},imagePassage:{color:'#ffffff'},imageReference:{color:'#ffffff'},page:{backgroundColor:colors.paper,paddingHorizontal:28,paddingTop:24,paddingBottom:24},passage:{fontSize:26,lineHeight:39,color:colors.ink,fontFamily:'serif',textAlign:'center'},selectionTools:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,marginTop:24},selectionButton:{paddingHorizontal:14,paddingVertical:10,borderRadius:20,backgroundColor:colors.white},selectionButtonText:{fontSize:14,fontWeight:'600',color:colors.accent},selectionHint:{fontSize:12,color:colors.muted,flexBasis:'100%',marginTop:2},reference:{fontSize:14,color:colors.muted},pageBottom:{flexDirection:'row',alignItems:'center',justifyContent:'center',marginTop:16},actions:{flexDirection:'row',gap:16},hiddenActions:{opacity:0},action:{width:44,height:44,borderRadius:22,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},});
+const createStyles = (colors: Palette) => StyleSheet.create({loading:{flex:1,justifyContent:'center',backgroundColor:colors.paper},imageReference:{color:'#ffffff'},reference:{fontSize:14,color:colors.muted},});

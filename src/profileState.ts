@@ -1,4 +1,6 @@
-import { createContext, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { createContext, createElement, useContext, useLayoutEffect, useState, type PropsWithChildren, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { createFeatureStore, type FeatureStore } from './featureStore';
+import { useStoreSelector } from './useStoreSelector';
 import type { Filters } from 'react-native-svg/filter-image';
 import type { AccountSession } from './accountSession';
 import type { Book } from './book';
@@ -119,20 +121,20 @@ export type ProfileState = {
   };
   "reading": {
     defaultImmersive: boolean;
-    setDefaultImmersive: Dispatch<SetStateAction<boolean>>;
-    savePreference: (key: string, value: string) => void;
+    chooseDefaultImmersive: (value:boolean) => void;
     fontSize: 22 | 32 | 26;
-    setFontSize: Dispatch<SetStateAction<22 | 32 | 26>>;
+    chooseFontSize: (value:22 | 32 | 26) => void;
     background: Background;
-    setBackground: Dispatch<SetStateAction<Background>>;
+    chooseBackground: (value:Background) => void;
     colorTheme: "paper" | "white" | "sage" | "night";
     openChapterImages: (origin: "reading" | null) => void;
     imageTone: "color" | "monochrome";
     imageBlur: number;
     currentBackground: import("./bookBackgrounds").BookImage | { id: string; source: { uri: string; }; thumbnail: { uri: string; }; } | undefined;
     imageFilters: Filters;
-    setImageTone: Dispatch<SetStateAction<"color" | "monochrome">>;
+    chooseImageTone: (value:"color" | "monochrome") => void;
     setImageBlur: Dispatch<SetStateAction<number>>;
+    commitImageBlur: (value:number) => void;
     bookImages: (import("./bookBackgrounds").BookImage | { id: string; source: { uri: string; }; thumbnail: { uri: string; }; })[];
     selectedImages: string[];
     toggleImage: (id: string) => void;
@@ -140,11 +142,31 @@ export type ProfileState = {
     addImages: () => Promise<void>;
   };
   "appearance": {
-    colorTheme: "paper" | "white" | "sage" | "night";
-    setColorTheme: (colorTheme: ColorTheme) => void;
-    savePreference: (key: string, value: string) => void;
-    background: Background;
-    setBackground: Dispatch<SetStateAction<Background>>;
+    colorTheme: ColorTheme;
+    chooseTheme: (value:ColorTheme) => void;
   };
 };
-export const ProfileStateContext = createContext<ProfileState | null>(null);
+const ProfileStateContext = createContext<FeatureStore<ProfileState> | null>(null);
+
+export function ProfileStateProvider({value, children}: PropsWithChildren<{value:ProfileState}>) {
+  const [store] = useState(() => createFeatureStore(value));
+  useLayoutEffect(() => store.update(value), [store, value]);
+  return createElement(ProfileStateContext.Provider, {value:store}, children);
+}
+
+export function useProfileState<T>(select: (state:ProfileState) => T, equal?: (a:T,b:T)=>boolean) {
+  const store = useContext(ProfileStateContext);
+  if (!store) throw new Error('Missing Profile state');
+  return useStoreSelector(store, select, equal);
+}
+
+export function useProfilePanel<Key extends keyof ProfileState>(key:Key) {
+  return useProfileState(state => state[key], (previous, next) => {
+    if (Object.is(previous, next)) return true;
+    if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') return false;
+    const fields = Object.entries(previous);
+    return fields.length === Object.keys(next).length && fields.every(([key, value]) =>
+      Object.hasOwn(next, key) && Object.is(value, Reflect.get(next, key)),
+    );
+  });
+}

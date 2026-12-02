@@ -1,5 +1,5 @@
 import { MusicControl } from './MusicControl';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -36,7 +36,7 @@ export function BooksScreen({
   checkBookCatalog, lastByBook, installedBooks, availableEdition, isBundledEdition, bookDownload,
   openBook, openBookInfo, showBookUpdate, installBook, cancelDownload,
 }: BooksScreenProps) {
-  const styles = createStyles(colors);
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return <><SectionHeader title={t('Books')} colors={colors} action={<MusicControl color={colors.ink}/>}/><View style={styles.section}>
         <FlatList data={books} ListHeaderComponent={<>{syncBanner}{Platform.OS !== 'web' && <View style={{paddingBottom:8}}>
           <Pressable accessibilityRole="button" accessibilityState={{busy:checkingBooks}} disabled={checkingBooks} onPress={() => void checkBookCatalog(true)} style={{minHeight:44,justifyContent:'center',alignSelf:'flex-start'}}>

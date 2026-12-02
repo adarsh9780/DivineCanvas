@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'expo-router';
 import { Platform, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { profileStackAfterBack, profileStackAfterOpen, type SettingsPage } from './profileNavigation';
@@ -25,12 +25,12 @@ export function useProfileNavigation() {
     if (isWideIPad) selectPage('menu');
     if (pathname !== '/settings') router.dismissTo('/settings');
   }, [isWideIPad,pathname,router,selectPage]);
-  function settingsScrollProps(page:string) {
+  const settingsScrollProps = useCallback((page:string) => {
     return {contentOffset:{x:0,y:scroll.current[page] ?? 0},scrollEventThrottle:16,
       onScroll:(event:NativeSyntheticEvent<NativeScrollEvent>) => {scroll.current[page]=Math.max(0,event.nativeEvent.contentOffset.y);}};
-  }
-  return {width,isWideIPad,currentPage:stack.at(-1) ?? 'language',stackKey:stack.join('/'),
-    openSettingsPage,closeSettingsPage,selectPage,afterSave,settingsScrollProps};
+  }, []);
+  return useMemo(() => ({width,isWideIPad,currentPage:stack.at(-1) ?? 'language',stackKey:stack.join('/'),
+    openSettingsPage,closeSettingsPage,selectPage,afterSave,settingsScrollProps}), [width,isWideIPad,stack,openSettingsPage,closeSettingsPage,selectPage,afterSave,settingsScrollProps]);
 }
 
 export type ProfileNavigation = ReturnType<typeof useProfileNavigation>;
