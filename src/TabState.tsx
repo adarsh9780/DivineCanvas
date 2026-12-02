@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
+import { useStoreSelector } from './useStoreSelector';
+import { createContext, useContext } from 'react';
 import { createFeatureStore } from './featureStore';
 import type { ColorTheme } from './readingAppearance';
 
@@ -13,6 +14,5 @@ export const TabStateContext = createContext<TabStore | null>(null);
 export function useTabState<Value>(selector: (state: TabState) => Value) {
   const store = useContext(TabStateContext);
   if (!store) throw new Error('Missing tab state store');
-  const snapshot = useCallback(() => selector(store.getSnapshot()), [selector,store]);
-  return useSyncExternalStore(store.subscribe,snapshot,snapshot);
+  return useStoreSelector(store, selector);
 }

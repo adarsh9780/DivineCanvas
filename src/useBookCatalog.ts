@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useStoreSelector } from './useStoreSelector';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import { AppState, Platform } from 'react-native';
 import { createBookCatalogStore, type BookCatalogStore } from './bookCatalogStore';
 import type { BookRepository } from './bookRepository';
@@ -25,8 +26,7 @@ export function useBookCatalogStore() {
 }
 
 export function useBookCatalogState<T>(catalog: BookCatalogStore, select: (state: ReturnType<BookCatalogStore['getSnapshot']>) => T) {
-  const getSnapshot = () => select(catalog.getSnapshot());
-  return useSyncExternalStore(catalog.subscribe, getSnapshot, getSnapshot);
+  return useStoreSelector(catalog, select);
 }
 
 export function useBookLibraryCatalog() {

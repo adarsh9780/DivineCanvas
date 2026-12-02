@@ -1,4 +1,5 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { useStoreSelector } from './useStoreSelector';
+import { createContext, useContext } from 'react';
 import type { DictionaryLookup } from './dictionaryLookup';
 
 export const DictionaryContext = createContext<DictionaryLookup | null>(null);
@@ -10,6 +11,5 @@ export function useDictionary() {
 }
 
 export function useDictionaryState<T>(dictionary: DictionaryLookup, select: (state: ReturnType<DictionaryLookup['getSnapshot']>) => T) {
-  const getSnapshot = () => select(dictionary.getSnapshot());
-  return useSyncExternalStore(dictionary.subscribe, getSnapshot, getSnapshot);
+  return useStoreSelector(dictionary, select);
 }
