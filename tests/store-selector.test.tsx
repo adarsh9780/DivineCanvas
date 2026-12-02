@@ -40,6 +40,21 @@ describe('feature subscriptions in React', () => {
     expect(container.textContent).toBe('Hello Profile');
   });
 
+  it('renders a fresh object selector without an equality comparator in Strict Mode', async () => {
+    const store = createFeatureStore({name:'Reader'});
+    const render = vi.fn();
+    function Label() {
+      const {name} = useStoreSelector(store, state => ({name:state.name}));
+      render();
+      return <span>{name}</span>;
+    }
+    await act(async () => root.render(<React.StrictMode><Label/></React.StrictMode>));
+    expect(container.textContent).toBe('Reader');
+    await act(async () => store.update({name:'Profile'}));
+    expect(container.textContent).toBe('Profile');
+    expect(render.mock.calls.length).toBeLessThan(10);
+  });
+
   it('updates committed reading position without updating an appearance subscriber', async () => {
     const tabStore = createTabStore();
     const session = createReadingSession('test');
