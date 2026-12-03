@@ -2,7 +2,7 @@ import { translateUiVariant, localizeChapterTitle } from './uiTranslations';
 import { useBookCatalogState, useBookCatalogStore } from './useBookCatalog';
 import { useDictionary, useDictionaryState } from './DictionaryState';
 import { useMemo, type ReactNode } from 'react';
-import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
@@ -100,7 +100,13 @@ export function ProfileScreen({page}: {page:SettingsPage}) {
     </Pressable>;
   }
   const presentation = {colors,styles,appLanguage,t,settingsScrollProps,profileCard,settingsIcon,downloadedResourcesRow,removeResourceButton};
-  const renderPage = (settingsPage:SettingsPage,inSplit=false) => <SafeAreaView style={styles.settingsScreen} edges={!inSplit && settingsPage !== 'menu' ? ['left','right','bottom'] : ['top','left','right','bottom']}>
+  // Android NativeTabs already applies the bottom inset to this tab.
+  const renderPage = (settingsPage:SettingsPage,inSplit=false) => <SafeAreaView style={styles.settingsScreen} edges={{
+    top: inSplit || settingsPage === 'menu' ? 'additive' : 'off',
+    left: 'additive',
+    right: 'additive',
+    bottom: Platform.OS === 'android' ? 'off' : 'additive',
+  }}>
         {inSplit && (settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <View style={styles.settingsNavigationHeader}>
           {(!inSplit || settingsPage === 'chapter-images' || settingsPage === 'chapter-select') && <Pressable accessibilityRole="button" accessibilityLabel={t("Back to settings")} onPress={closeSettingsPage} style={styles.settingsBackButton}><Text style={styles.backIcon}>‹</Text></Pressable>}
           <Text accessibilityRole="header" style={styles.settingsNavigationTitle}>{settingsPage === 'chapter-images' ? (translateUiVariant(t, "Chapter images", "chapter settings")) : settingsPage === 'chapter-select' ? (t("Choose chapter")) : settingsPage === 'walkthroughs' ? (t("Walkthroughs")) : settingsPage === 'language' ? t("App language") : settingsPage === 'credits' ? t("Credits") : settingsPage === 'privacy' ? (t("Privacy")) : settingsPage === 'reading' ? t("Reading customisation") : settingsPage === 'appearance' ? t("App appearance") : settingsPage === 'playback' ? t("Reading playback") : settingsPage === 'music' ? t("Music") : settingsPage === 'downloads' ? t("Downloaded resources") : settingsPage === 'dictionary' ? t("Dictionary") : t("Settings")}</Text>
@@ -302,7 +308,7 @@ function ProfileChapterSelectPage({presentation:{colors,styles,appLanguage,t}}: 
   const pickerBook = books.find(book => book.id===pickerBookId) ?? books[0];
   const closeSettingsPage = useProfileNavigationState(state => state.closeSettingsPage);
   const localChapter = (title:string) => localizeChapterTitle(title, appLanguage, t);
-  return <View style={{flex:1,paddingHorizontal:24}}>
+  return <View style={{flex:1,paddingHorizontal:16}}>
           <TextInput accessibilityLabel={t("Search chapters")} value={chapterSearch} onChangeText={setChapterSearch} placeholder={t("Search chapter number or title")} placeholderTextColor={colors.muted} style={{color:colors.ink,borderBottomWidth:1,borderColor:colors.line,paddingVertical:14,fontSize:16}} />
           <FlatList keyboardShouldPersistTaps="handled" data={pickerBook.chapters.filter(chapter => `${chapter.number} ${chapter.title} ${chapter.detail ?? ''}`.toLowerCase().includes(chapterSearch.trim().toLowerCase()))} keyExtractor={chapter => String(chapter.number)} renderItem={({item}) => <Pressable accessibilityRole="button" accessibilityState={{selected:pickerChapter===item.number}} onPress={() => {setPickerChapter(item.number); closeSettingsPage();}} style={({pressed}) => [styles.settingsListRow, pressed && {opacity:0.65}]}><View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t("Chapter")} {item.number}</Text><Text style={styles.settingsMenuDescription}>{localChapter(item.title)}</Text></View>{pickerChapter===item.number && <Text style={styles.choiceCheck}>✓</Text>}</Pressable>} />
         </View>;
@@ -413,7 +419,7 @@ const createStyles = (colors: Palette) => StyleSheet.create({
   settingsNavigationHeader:{minHeight:64,flexDirection:'row',alignItems:'center',paddingHorizontal:16,borderBottomWidth:1,borderColor:colors.line},
   settingsBackButton:{width:44,height:48,alignItems:'center',justifyContent:'center',marginRight:8},
   settingsNavigationTitle:{flex:1,fontSize:20,fontWeight:'600',color:colors.ink},
-  settingsList:{paddingHorizontal:24,paddingTop:16,paddingBottom:32},
+  settingsList:{paddingHorizontal:16,paddingTop:16,paddingBottom:16},
   settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},
   choiceRow:{minHeight:68,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:14,borderBottomWidth:1,borderColor:colors.line},
   choiceCheck:{fontSize:20,fontWeight:'600',color:colors.accent,minWidth:24,textAlign:'center'},
@@ -428,7 +434,7 @@ const createStyles = (colors: Palette) => StyleSheet.create({
   settingsMenuTitle:{fontSize:16,fontWeight:'600',color:colors.ink},
   settingsMenuDescription:{fontSize:14,color:colors.muted},
   settingsChevron:{fontSize:28,color:colors.muted},
-  settingsContent:{gap:32,padding:24},
+  settingsContent:{gap:32,paddingVertical:24,paddingHorizontal:16},
   preferenceGroup:{gap:16},
   readingGroup:{gap:12},
   readingHeading:{fontSize:17,lineHeight:24,fontWeight:'600',color:colors.ink},

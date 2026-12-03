@@ -43,7 +43,7 @@ export function ProfileLanguagePanel({colors, scrollProps}: PanelProps) {
 }
 
 const createStyles = (colors: Palette) => StyleSheet.create({
-  settingsList:{paddingHorizontal:24,paddingTop:16,paddingBottom:32},
+  settingsList:{paddingHorizontal:16,paddingTop:16,paddingBottom:16},
   imageHelp:{fontSize:13,lineHeight:20,color:colors.muted,marginTop:6},
   settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},
   settingsMenuText:{flex:1,gap:6},

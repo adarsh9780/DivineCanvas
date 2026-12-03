@@ -58,7 +58,7 @@ export function ProfileMenu({colors, appLanguage, t, profileCard, scrollProps, s
 }
 
 const createStyles = (colors: Palette) => StyleSheet.create({
-  settingsList:{paddingHorizontal:24,paddingTop:16,paddingBottom:32},
+  settingsList:{paddingHorizontal:16,paddingTop:16,paddingBottom:16},
   settingsListRow:{minHeight:80,flexDirection:'row',alignItems:'center',gap:16,paddingVertical:18,borderBottomWidth:1,borderColor:colors.line},
   settingsMenuDescription:{fontSize:14,color:colors.muted},
   settingsMenuText:{flex:1,gap:6},
