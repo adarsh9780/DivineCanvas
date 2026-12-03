@@ -45,8 +45,9 @@ export function BooksScreen({
   const gridWidth = Math.min(viewport.width, MAX_GRID_WIDTH);
   const coverWidth = Math.max(0, (gridWidth - 2 * GRID_PADDING - GRID_GAP) / 2);
   const captionHeight = CAPTION_HEIGHT * Math.max(1, fontScale);
-  const rowHeight = (viewport.height - 2 * GRID_PADDING - GRID_GAP) / 2;
-  const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, rowHeight - captionHeight));
+  // Size covers for one readable row. A second row can fit on taller screens.
+  const availableCoverHeight = viewport.height - 2 * GRID_PADDING - captionHeight;
+  const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, availableCoverHeight));
 
   function updateFor(book: Book, showNew = false) {
     const installed = installedBooks[book.id];
