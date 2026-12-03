@@ -10,8 +10,27 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      EXPO_PUBLIC_APPWRITE_ENDPOINT: ${{ vars.EXPO_PUBLIC_APPWRITE_ENDPOINT }}
+      EXPO_PUBLIC_APPWRITE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_APPWRITE_PROJECT_ID }}
+      EXPO_PUBLIC_APPWRITE_DATABASE_ID: ${{ vars.EXPO_PUBLIC_APPWRITE_DATABASE_ID }}
+      EXPO_PUBLIC_APPWRITE_REPORTS_TABLE_ID: ${{ vars.EXPO_PUBLIC_APPWRITE_REPORTS_TABLE_ID }}
 
     steps:
+      - name: Verify public Appwrite build configuration
+        shell: bash
+        run: |
+          for name in EXPO_PUBLIC_APPWRITE_{ENDPOINT,PROJECT_ID,DATABASE_ID,REPORTS_TABLE_ID}; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions variable $name"
+              exit 1
+            fi
+          done
+          if [[ "$EXPO_PUBLIC_APPWRITE_ENDPOINT" != https://*/v1 ]]; then
+            echo "::error::EXPO_PUBLIC_APPWRITE_ENDPOINT must be an HTTPS Appwrite API URL ending in /v1"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
