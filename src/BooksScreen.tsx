@@ -1,7 +1,7 @@
 import { formatUiMessage, translateUiVariant } from './uiTranslations';
 import { MusicControl } from './MusicControl';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { books as builtInBooks, type Book } from './book';
 import type { BookEdition } from './bookCatalog';
@@ -12,6 +12,7 @@ import { SectionHeader } from './SectionHeader';
 const GRID_GAP = 12;
 const GRID_PADDING = 16;
 const MAX_GRID_WIDTH = 520;
+const CAPTION_HEIGHT = 68;
 
 export type BooksScreenProps = {
   books: Book[];
@@ -39,10 +40,13 @@ export function BooksScreen({
   openBook, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
   const [viewport, setViewport] = useState({width:0,height:0});
+  const {fontScale} = useWindowDimensions();
   const canCheck = Platform.OS !== 'web';
   const gridWidth = Math.min(viewport.width, MAX_GRID_WIDTH);
   const coverWidth = Math.max(0, (gridWidth - 2 * GRID_PADDING - GRID_GAP) / 2);
-  const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, (viewport.height - 2 * GRID_PADDING - GRID_GAP) / 2));
+  const captionHeight = CAPTION_HEIGHT * Math.max(1, fontScale);
+  const rowHeight = (viewport.height - 2 * GRID_PADDING - GRID_GAP) / 2;
+  const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, rowHeight - captionHeight));
 
   function updateFor(book: Book, showNew = false) {
     const installed = installedBooks[book.id];
@@ -103,9 +107,14 @@ export function BooksScreen({
           const progress = transfer ? Math.round(transfer.progress*100) : 0;
           const title = t(item.title);
           const label = `${title}, ${installed ? t('open') : t('download')}`;
-          const description = installed ? last ? `${t('Continue')} · ${localChapter(last.chapterTitle)}` : undefined
+          const passageNumber = last?.label.replace(/^(?:TEXTS?|PASSAGE)\s+/i, '');
+          const description = installed
+            ? last ? item.progressUnit === 'verse'
+              ? formatUiMessage(t('Chapter {0} · Verse {1}'), last.chapter, passageNumber ?? last.label)
+              : formatUiMessage(t('{0} · Passage {1}'), localChapter(last.chapterTitle), passageNumber ?? last.label)
+              : t('Not started')
             : latest ? `${(latest.bytes/1e6).toFixed(1)} MB` : undefined;
-          return <View style={[styles.tile,{width:coverWidth,height:coverHeight,backgroundColor:colors.line}]}>
+          return <View style={{width:coverWidth}}>
             <Pressable accessibilityRole="button" accessibilityLabel={label}
               accessibilityHint={formatUiMessage(t('Press and hold for book options{0}'),description ? ` · ${description}` : '')}
               accessibilityActions={[{name:'bookOptions', label:t('Book options')}]}
@@ -117,26 +126,31 @@ export function BooksScreen({
                 else openBook(item);
               }}
               onLongPress={() => showOptions(item)}
-              style={({pressed}) => [styles.cover, pressed && styles.pressed]}>
-              {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="cover" accessibilityIgnoresInvertColors accessible={false}/>
-                : <View style={[styles.artwork,styles.center]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={42} tintColor={colors.muted}/></View>}
-              <View style={styles.titleStrip} pointerEvents="none">
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.45} style={styles.title}>{title}</Text>
+              style={({pressed}) => pressed && styles.pressed}>
+              <View style={[styles.tile,{height:coverHeight,backgroundColor:colors.line}]}>
+                <View style={styles.cover}>
+                  {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="cover" accessibilityIgnoresInvertColors accessible={false}/>
+                    : <View style={[styles.artwork,styles.center]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={42} tintColor={colors.muted}/></View>}
+                  {!transfer && (!installed || hasUpdate) && <View pointerEvents="none" style={styles.indicator}>
+                    <SymbolView name={hasUpdate
+                      ? {ios:'arrow.clockwise',android:'update',web:'update'}
+                      : {ios:'arrow.down.to.line',android:'download',web:'download'}} size={17} tintColor="#fff"/>
+                  </View>}
+                </View>
               </View>
-              {!transfer && (!installed || hasUpdate) && <View pointerEvents="none" style={styles.indicator}>
-                <SymbolView name={hasUpdate
-                  ? {ios:'arrow.clockwise',android:'update',web:'update'}
-                  : {ios:'arrow.down.to.line',android:'download',web:'download'}} size={17} tintColor="#fff"/>
-              </View>}
+              <View style={[styles.caption,{minHeight:captionHeight}]} pointerEvents="none">
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.45} style={[styles.title,{color:colors.ink}]}>{title}</Text>
+                {!!description && <Text numberOfLines={2} style={[styles.description,{color:colors.muted}]}>{description}</Text>}
+              </View>
             </Pressable>
             {transfer && <>
               <View pointerEvents="none" accessibilityRole="progressbar"
                 accessibilityLabel={`${title} ${translateUiVariant(t,'downloading','book cover')}`}
-                accessibilityValue={{min:0,max:100,now:progress}} style={[styles.artwork,styles.center,styles.transfer]}>
+                accessibilityValue={{min:0,max:100,now:progress}} style={[styles.transfer,styles.center,{height:coverHeight}]}>
                 {progress===0 || transfer.progress>=1 ? <ActivityIndicator color="#fff"/>
                   : <Text style={styles.progress}>{downloadProgressLabel(transfer.progress,appLanguage==='hi')}</Text>}
               </View>
-              <Pressable accessibilityRole="button" accessibilityLabel={t('Cancel')} onPress={cancelDownload} style={styles.cancel}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Cancel')} onPress={cancelDownload} style={[styles.cancel,{top:coverHeight-48}]}>
                 <SymbolView name={{ios:'xmark',android:'close',web:'close'}} size={18} tintColor="#fff"/>
               </Pressable>
             </>}
@@ -158,12 +172,13 @@ const styles = StyleSheet.create({
   artwork:{...StyleSheet.absoluteFill,width:'100%',height:'100%'},
   center:{alignItems:'center',justifyContent:'center'},
   pressed:{opacity:0.82},
-  titleStrip:{paddingHorizontal:8,paddingVertical:9,backgroundColor:'rgba(18,14,11,0.82)'},
-  title:{color:'#fff',fontSize:18,fontWeight:'700',textAlign:'center'},
+  caption:{paddingTop:8,paddingHorizontal:2,gap:2},
+  title:{fontSize:17,lineHeight:22,fontWeight:'700'},
+  description:{fontSize:13,lineHeight:18},
   indicator:{position:'absolute',right:8,bottom:8,width:32,height:32,borderRadius:16,
     backgroundColor:'rgba(18,14,11,0.82)',alignItems:'center',justifyContent:'center'},
-  transfer:{backgroundColor:'rgba(0,0,0,0.6)',borderRadius:10},
+  transfer:{position:'absolute',top:0,left:0,right:0,backgroundColor:'rgba(0,0,0,0.6)',borderRadius:10},
   progress:{color:'#fff',fontSize:16,fontWeight:'700',fontVariant:['tabular-nums']},
-  cancel:{position:'absolute',right:4,bottom:4,width:44,height:44,borderRadius:22,
+  cancel:{position:'absolute',right:4,width:44,height:44,borderRadius:22,
     backgroundColor:'rgba(18,14,11,0.86)',alignItems:'center',justifyContent:'center'},
 });

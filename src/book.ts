@@ -42,7 +42,7 @@ function itihasaBook(name: 'ramayana'|'mahabharata', title:string, cover:ImageSo
   };
 }
 export const books: Book[] = [
-  {id:GITA_BOOK_ID, title:'Bhagavad Gita', shortTitle:'Gita', cover:require('../assets/books/gita/thumbs/background-05.jpg'), languages:['en','hi','sa'], progressUnit:'verse', passages:arrayPassageSource(passages), chapters},
+  {id:GITA_BOOK_ID, title:'Bhagavad Gita', shortTitle:'Gita', cover:require('../assets/books/gita/background-05.jpg'), languages:['en','hi','sa'], progressUnit:'verse', passages:arrayPassageSource(passages), chapters},
   itihasaBook('ramayana', 'Ramayana', require('../assets/books/ramayana/cover.jpg'), itihasaManifest.ramayana),
   itihasaBook('mahabharata', 'Mahabharata', require('../assets/books/mahabharata/cover.jpg'), itihasaManifest.mahabharata),
 ];

@@ -454,5 +454,8 @@
   "About this book": "इस पुस्तक के बारे में",
   "Check for a new edition": "नया संस्करण देखें",
   "Book options": "पुस्तक के विकल्प",
-  "Press and hold for book options{0}": "पुस्तक के विकल्पों के लिए दबाकर रखें{0}"
+  "Press and hold for book options{0}": "पुस्तक के विकल्पों के लिए दबाकर रखें{0}",
+  "Chapter {0} · Verse {1}": "अध्याय {0} · श्लोक {1}",
+  "{0} · Passage {1}": "{0} · अंश {1}",
+  "Not started": "अभी शुरू नहीं किया"
 }
