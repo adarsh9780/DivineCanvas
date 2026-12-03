@@ -628,7 +628,7 @@ export default function ReaderProvider({
     activate:activateBooks, localChapter, lastByBook,
     syncPrompt:showSyncBanner ? {dismiss:dismissSyncBanner, signIn:() => {dismissSyncBanner(); openSettingsPage('account');}} : null,
     isBundledEdition: edition => bookRepository.isBundledEdition(edition),
-    openBook, openBookInfo, showBookUpdate, installBook,
+    openBook, openBookInfo, showBookUpdate,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
     .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)

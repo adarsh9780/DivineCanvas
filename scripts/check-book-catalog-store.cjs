@@ -39,7 +39,7 @@ async function check() {
   await store.checkBookCatalog(true);
   assert.equal(requestCount, 1);
   completeCheck([ramayana]);
-  await first;
+  assert.equal(await first,'available');
   assert.equal(store.getSnapshot().bookCheckStatus, 'available');
   assert.deepEqual(store.getSnapshot().library.books.map(book => book.id), ['gita','ramayana']);
   assert.equal(store.availableEdition('ramayana'), ramayana);
@@ -51,7 +51,7 @@ async function check() {
   store.refreshInstalled();
   const refreshedLibrary = store.getSnapshot().library;
   failCheck(new Error('offline'));
-  await second;
+  assert.equal(await second,'failed');
   assert.equal(store.getSnapshot().bookCheckStatus, 'failed');
   assert.equal(store.getSnapshot().library, refreshedLibrary);
   assert.equal(store.getSnapshot().library.installedBooks.ramayana, ramayana);

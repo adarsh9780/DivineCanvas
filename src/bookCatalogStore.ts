@@ -71,6 +71,7 @@ export function createBookCatalogStore(repository: BookRepository, checksSupport
         pending = false;
         state.update({library:library ?? state.getSnapshot().library, checkingBooks:false, bookCheckStatus});
       }
+      return bookCheckStatus;
     },
   };
 }

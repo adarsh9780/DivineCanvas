@@ -1,14 +1,17 @@
-import { translateUiVariant } from './uiTranslations';
+import { formatUiMessage, translateUiVariant } from './uiTranslations';
 import { MusicControl } from './MusicControl';
-import { useMemo, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import Svg, { Circle, Path } from 'react-native-svg';
 import { books as builtInBooks, type Book } from './book';
 import type { BookEdition } from './bookCatalog';
 import { downloadProgressLabel } from './downloadProgress';
 import type { Palette } from './readingAppearance';
 import { SectionHeader } from './SectionHeader';
+
+const GRID_GAP = 12;
+const GRID_PADDING = 16;
+const MAX_GRID_WIDTH = 520;
 
 export type BooksScreenProps = {
   books: Book[];
@@ -18,8 +21,7 @@ export type BooksScreenProps = {
   localChapter(title: string): string;
   syncBanner: ReactNode;
   checkingBooks: boolean;
-  bookCheckStatus: 'current' | 'failed' | 'available' | null;
-  checkBookCatalog(manual: boolean): Promise<void>;
+  checkBookCatalog(manual: boolean): Promise<'current' | 'failed' | 'available' | null | undefined>;
   lastByBook: Record<string, string>;
   installedBooks: Record<string, BookEdition>;
   availableEdition(id: string): BookEdition | undefined;
@@ -28,56 +30,140 @@ export type BooksScreenProps = {
   openBook(book: Book): void;
   openBookInfo(book: Book): void;
   showBookUpdate(book: Book, edition: BookEdition): void;
-  installBook(book: Book): Promise<void>;
   cancelDownload(): void;
 };
 
 export function BooksScreen({
-  books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks, bookCheckStatus,
+  books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks,
   checkBookCatalog, lastByBook, installedBooks, availableEdition, isBundledEdition, bookDownload,
-  openBook, openBookInfo, showBookUpdate, installBook, cancelDownload,
+  openBook, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return <><SectionHeader title={t('Books')} colors={colors} action={<MusicControl color={colors.ink}/>}/><View style={styles.section}>
-        <FlatList data={books} ListHeaderComponent={<>{syncBanner}{Platform.OS !== 'web' && <View style={{paddingBottom:8}}>
-          <Pressable accessibilityRole="button" accessibilityState={{busy:checkingBooks}} disabled={checkingBooks} onPress={() => void checkBookCatalog(true)} style={{minHeight:44,justifyContent:'center',alignSelf:'flex-start'}}>
-            <Text style={[styles.downloadCancel, checkingBooks && {color:colors.muted}]}>{checkingBooks ? (t("Checking for updates…")) : (t("Check for book updates"))}</Text>
-          </Pressable>
-          {!!bookCheckStatus && <Text accessibilityLiveRegion="polite" style={styles.bookDetail}>{bookCheckStatus==='failed' ? (t("Couldn’t check. Try again when online.")) : bookCheckStatus==='available' ? (t("New books or editions are available below.")) : (t("No new book updates."))}</Text>}
-        </View>}</>} keyExtractor={book => book.id} renderItem={({item}) => {
+  const [viewport, setViewport] = useState({width:0,height:0});
+  const canCheck = Platform.OS !== 'web';
+  const gridWidth = Math.min(viewport.width, MAX_GRID_WIDTH);
+  const coverWidth = Math.max(0, (gridWidth - 2 * GRID_PADDING - GRID_GAP) / 2);
+  const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, (viewport.height - 2 * GRID_PADDING - GRID_GAP) / 2));
+
+  function updateFor(book: Book, showNew = false) {
+    const installed = installedBooks[book.id];
+    const latest = availableEdition(book.id);
+    if (!latest) return undefined;
+    if (!installed) return showNew ? latest : undefined;
+    return latest.version > installed.version ||
+      (latest.version === installed.version && latest.sha256 !== installed.sha256 && isBundledEdition(latest))
+      ? latest : undefined;
+  }
+
+  async function refresh(book?: Book) {
+    const status = await checkBookCatalog(true);
+    if (!status) return;
+    if (status === 'failed') {
+      Alert.alert(t("Check for book updates"), t("Couldn’t check. Try again when online."));
+      return;
+    }
+    if (book) {
+      const edition = updateFor(book, true);
+      if (edition) showBookUpdate(book, edition);
+      else Alert.alert(t(book.title), t("No new edition is available for this book."));
+      return;
+    }
+    Alert.alert(t("Check for book updates"), status === 'available'
+      ? t("New books or editions are available below.") : t("No new book updates."));
+  }
+
+  function showOptions(book: Book) {
+    const options = [{text:t('About this book'), onPress:() => openBookInfo(book)}];
+    if (canCheck && !checkingBooks) options.push({text:t('Check for a new edition'), onPress:() => {void refresh(book);}});
+    Alert.alert(t(book.title), undefined, [...options,{text:t('Cancel'),style:'cancel'}], {cancelable:true});
+  }
+
+  return <>
+    <SectionHeader title={t('Books')} colors={colors} action={<View style={styles.headerActions}>
+      {canCheck && <Pressable accessibilityRole="button" accessibilityLabel={t("Check for book updates")}
+        accessibilityState={{disabled:checkingBooks,busy:checkingBooks}} disabled={checkingBooks}
+        onPress={() => void refresh()} style={styles.headerButton}>
+        {checkingBooks ? <ActivityIndicator size="small" color={colors.ink}/> :
+          <SymbolView name={{ios:'arrow.clockwise',android:'refresh',web:'refresh'}} tintColor={colors.ink} size={23}/>}
+      </Pressable>}
+      <MusicControl color={colors.ink}/>
+    </View>}/>
+    <View style={styles.viewport} onLayout={({nativeEvent:{layout:{width,height}}}) =>
+      setViewport(current => current.width === width && current.height === height ? current : {width,height})}>
+      {coverWidth > 0 && <FlatList
+        style={{width:gridWidth}} contentContainerStyle={styles.grid} columnWrapperStyle={styles.gridRow}
+        numColumns={2} data={books} ListHeaderComponent={syncBanner ? <>{syncBanner}</> : undefined}
+        keyExtractor={book => book.id}
+        renderItem={({item}) => {
           const last = item.passages.at(item.passages.indexOfId(lastByBook[item.id]));
           const installed = !!installedBooks[item.id];
           const latest = availableEdition(item.id);
-          const currentEdition = installedBooks[item.id];
-          const update = currentEdition && latest && (latest.version > currentEdition.version ||
-            (latest.version === currentEdition.version && latest.sha256 !== currentEdition.sha256 &&
-              isBundledEdition(latest))) ? latest : undefined;
+          const hasUpdate = !!updateFor(item);
           const newBook = !builtInBooks.some(book => book.id === item.id) && !installed;
-          const downloading = bookDownload?.id === item.id;
-          const progress = downloading ? Math.round(bookDownload.progress*100) : 0;
-          return <View style={styles.bookRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${installed ? (t("open")) : (t("download"))}`} onPress={() => newBook && latest ? showBookUpdate(item, latest) : openBook(item)} onLongPress={() => openBookInfo(item)} style={{flexDirection:'row',alignItems:'center',gap:18,flex:1}}>
-              <View style={{width:76,height:114,borderRadius:5,overflow:'hidden'}}>
-                {item.cover ? <Image source={item.cover} style={styles.bookCover} resizeMode="cover" blurRadius={installed ? 0 : 3} accessibilityIgnoresInvertColors accessible={false}/> : <View style={[styles.bookCover,{alignItems:'center',justifyContent:'center'}]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={29} tintColor={colors.muted}/></View>}
-                {downloading && <View accessibilityRole="progressbar" accessibilityLabel={`${t(item.title)} ${translateUiVariant(t, "downloading", "book cover")}`} accessibilityValue={{min:0,max:100,now:progress}} style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:'rgba(0,0,0,0.48)',alignItems:'center',justifyContent:'center'}}>{progress===0 || bookDownload.progress>=1 ? <ActivityIndicator color="#fff"/> : <Text style={{color:'#fff',fontSize:17,fontWeight:'700'}}>{downloadProgressLabel(bookDownload.progress,appLanguage==='hi')}</Text>}<View style={{width:48,height:3,backgroundColor:'rgba(255,255,255,0.4)',marginTop:8,borderRadius:2}}><View style={{width:`${progress}%`,height:3,backgroundColor:'#fff',borderRadius:2}}/></View></View>}
+          const transfer = bookDownload?.id === item.id ? bookDownload : null;
+          const progress = transfer ? Math.round(transfer.progress*100) : 0;
+          const title = t(item.title);
+          const label = `${title}, ${installed ? t('open') : t('download')}`;
+          const description = installed ? last ? `${t('Continue')} · ${localChapter(last.chapterTitle)}` : undefined
+            : latest ? `${(latest.bytes/1e6).toFixed(1)} MB` : undefined;
+          return <View style={[styles.tile,{width:coverWidth,height:coverHeight,backgroundColor:colors.line}]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={label}
+              accessibilityHint={formatUiMessage(t('Press and hold for book options{0}'),description ? ` · ${description}` : '')}
+              accessibilityActions={[{name:'bookOptions', label:t('Book options')}]}
+              onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'bookOptions') showOptions(item);}}
+              accessibilityState={{busy:!!transfer}}
+              onPress={() => {
+                if (transfer) return;
+                if (newBook && latest) showBookUpdate(item, latest);
+                else openBook(item);
+              }}
+              onLongPress={() => showOptions(item)}
+              style={({pressed}) => [styles.cover, pressed && styles.pressed]}>
+              {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="cover" accessibilityIgnoresInvertColors accessible={false}/>
+                : <View style={[styles.artwork,styles.center]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={42} tintColor={colors.muted}/></View>}
+              <View style={styles.titleStrip} pointerEvents="none">
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.45} style={styles.title}>{title}</Text>
               </View>
-              <View style={{flex:1}}><Text style={styles.bookTitle}>{t(item.title)}</Text><Text style={styles.bookDetail}>{!installed ? `${((latest?.bytes ?? 0)/1000000).toFixed(1)} MB · ${(latest?.languages ?? item.languages).map(lang => t(lang==='hi'?'Hindi':lang==='sa'?'Sanskrit':'English')).join(', ')}` : last ? `${t("Continue")} · ${localChapter(last.chapterTitle)}` : `${item.chapters.length} ${t("chapters")}`}</Text>{newBook && <Text style={styles.bookDetail}>{t("New book")}</Text>}</View>
+              {!transfer && (!installed || hasUpdate) && <View pointerEvents="none" style={styles.indicator}>
+                <SymbolView name={hasUpdate
+                  ? {ios:'arrow.clockwise',android:'update',web:'update'}
+                  : {ios:'arrow.down.to.line',android:'download',web:'download'}} size={17} tintColor="#fff"/>
+              </View>}
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${t("information")}`} onPress={() => openBookInfo(item)} style={{width:44,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={24} height={24} viewBox="0 0 24 24" fill={colors.muted}><Circle cx={5} cy={12} r={1.8}/><Circle cx={12} cy={12} r={1.8}/><Circle cx={19} cy={12} r={1.8}/></Svg></Pressable>
-            {downloading ? <Pressable accessibilityRole="button" onPress={cancelDownload} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{t('Cancel')}</Text></Pressable>
-              : update ? <Pressable accessibilityRole="button" onPress={() => showBookUpdate(item, update)} style={{minHeight:44,justifyContent:'center'}}><Text style={styles.downloadCancel}>{t("Update")}</Text></Pressable>
-              : !installed ? <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${t("download")}`} accessibilityState={{busy:downloading}} onPress={() => {if (newBook && latest) showBookUpdate(item, latest); else void installBook(item);}} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><Path d="M12 3v12m-5-5 5 5 5-5M5 19h14"/></Svg></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel={`${t(item.title)} ${t("open")}`} onPress={() => openBook(item)} style={{width:48,height:48,alignItems:'center',justifyContent:'center'}}><Text accessible={false} style={styles.arrow}>›</Text></Pressable>}
+            {transfer && <>
+              <View pointerEvents="none" accessibilityRole="progressbar"
+                accessibilityLabel={`${title} ${translateUiVariant(t,'downloading','book cover')}`}
+                accessibilityValue={{min:0,max:100,now:progress}} style={[styles.artwork,styles.center,styles.transfer]}>
+                {progress===0 || transfer.progress>=1 ? <ActivityIndicator color="#fff"/>
+                  : <Text style={styles.progress}>{downloadProgressLabel(transfer.progress,appLanguage==='hi')}</Text>}
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Cancel')} onPress={cancelDownload} style={styles.cancel}>
+                <SymbolView name={{ios:'xmark',android:'close',web:'close'}} size={18} tintColor="#fff"/>
+              </Pressable>
+            </>}
           </View>;
-        }}/>
-      </View></>;
+        }}
+      />}
+    </View>
+  </>;
 }
 
-const createStyles = (colors: Palette) => StyleSheet.create({
-  section:{flex:1,paddingHorizontal:28,paddingTop:12},
-  downloadCancel:{color:colors.accent,fontSize:14,fontWeight:"600"},
-  bookDetail:{fontSize:13,lineHeight:20,color:colors.muted,marginTop:6},
-  bookRow:{minHeight:148,paddingVertical:16,borderBottomWidth:1,borderColor:colors.line,flexDirection:"row",alignItems:"center",gap:18},
-  bookCover:{width:76,height:114,borderRadius:5,backgroundColor:colors.line},
-  bookTitle:{fontSize:19,lineHeight:26,color:colors.ink,fontFamily:"serif"},
-  arrow:{fontSize:22,color:colors.muted},
+const styles = StyleSheet.create({
+  headerActions:{flexDirection:'row',alignItems:'center'},
+  headerButton:{width:44,height:44,alignItems:'center',justifyContent:'center'},
+  viewport:{flex:1,alignItems:'center'},
+  grid:{padding:GRID_PADDING,gap:GRID_GAP},
+  gridRow:{gap:GRID_GAP},
+  tile:{borderRadius:10,shadowColor:'#000',shadowOffset:{width:0,height:2},shadowOpacity:0.16,shadowRadius:5,elevation:2},
+  cover:{flex:1,borderRadius:10,overflow:'hidden'},
+  artwork:{...StyleSheet.absoluteFill,width:'100%',height:'100%'},
+  center:{alignItems:'center',justifyContent:'center'},
+  pressed:{opacity:0.82},
+  titleStrip:{paddingHorizontal:8,paddingVertical:9,backgroundColor:'rgba(18,14,11,0.82)'},
+  title:{color:'#fff',fontSize:18,fontWeight:'700',textAlign:'center'},
+  indicator:{position:'absolute',right:8,bottom:8,width:32,height:32,borderRadius:16,
+    backgroundColor:'rgba(18,14,11,0.82)',alignItems:'center',justifyContent:'center'},
+  transfer:{backgroundColor:'rgba(0,0,0,0.6)',borderRadius:10},
+  progress:{color:'#fff',fontSize:16,fontWeight:'700',fontVariant:['tabular-nums']},
+  cancel:{position:'absolute',right:4,bottom:4,width:44,height:44,borderRadius:22,
+    backgroundColor:'rgba(18,14,11,0.86)',alignItems:'center',justifyContent:'center'},
 });

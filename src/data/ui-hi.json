@@ -449,5 +449,10 @@
   "Verse {0} of {1}": "श्लोक {0} / {1}",
   "Passage {0} of {1}": "अंश {0} / {1}",
   "Gita": "गीता",
-  "PASSAGE": "अंश"
+  "PASSAGE": "अंश",
+  "No new edition is available for this book.": "इस पुस्तक का नया संस्करण उपलब्ध नहीं है।",
+  "About this book": "इस पुस्तक के बारे में",
+  "Check for a new edition": "नया संस्करण देखें",
+  "Book options": "पुस्तक के विकल्प",
+  "Press and hold for book options{0}": "पुस्तक के विकल्पों के लिए दबाकर रखें{0}"
 }
