@@ -86,15 +86,30 @@ jobs:
           NODE
 
       - name: Build the standalone ARM64 APK
+        shell: bash
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --no-daemon --console=plain --max-workers=2 \
-            '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' \
-            -PreactNativeArchitectures=arm64-v8a
+          log_file="$RUNNER_TEMP/gradle-assemble-release.log"
+          for attempt in 1 2 3; do
+            if ./gradlew :app:assembleRelease --no-daemon --console=plain --max-workers=2 \
+                '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' \
+                -PreactNativeArchitectures=arm64-v8a 2>&1 | tee "$log_file"; then
+              break
+            else
+              build_status=$?
+            fi
+
+            if [[ "$attempt" == 3 ]] || ! grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:" "$log_file"; then
+              exit "$build_status"
+            fi
+
+            echo "Kotlin plugin resolution failed on attempt $attempt. Retrying Gradle in $((attempt * 10)) seconds."
+            sleep "$((attempt * 10))"
+          done
 
       - name: Verify APK signing
         run: |
