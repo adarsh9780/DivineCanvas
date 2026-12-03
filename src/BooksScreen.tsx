@@ -129,7 +129,7 @@ export function BooksScreen({
               style={({pressed}) => pressed && styles.pressed}>
               <View style={[styles.tile,{height:coverHeight,backgroundColor:colors.line}]}>
                 <View style={styles.cover}>
-                  {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="cover" accessibilityIgnoresInvertColors accessible={false}/>
+                  {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="contain" accessibilityIgnoresInvertColors accessible={false}/>
                     : <View style={[styles.artwork,styles.center]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={42} tintColor={colors.muted}/></View>}
                   {!transfer && (!installed || hasUpdate) && <View pointerEvents="none" style={styles.indicator}>
                     <SymbolView name={hasUpdate
