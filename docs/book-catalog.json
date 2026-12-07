@@ -33,16 +33,17 @@
     {
       "id": "itihasa-mahabharata",
       "title": "Mahabharata",
-      "version": 1,
-      "notes": "Initial downloadable edition.",
+      "version": 2,
+      "notes": "Adds Hindi translations for all 73,659 passages. Includes the existing Sanskrit and English text.",
       "languages": [
         "en",
+        "hi",
         "sa"
       ],
-      "bytes": 42913792,
-      "sha256": "0602b5f8fb485db0f89ff27a32110f6731fa24617ee67708170fa9669e7868e5",
-      "asset": "mahabharata.db",
-      "release": "book-data-v1"
+      "bytes": 75468800,
+      "sha256": "c44031724d50b590773906f9d6f9e4a45bd4f18ceb0920919da58e78ff3c95ab",
+      "asset": "mahabharata-hi.db",
+      "release": "book-mahabharata-hi-v2"
     }
   ]
 }
