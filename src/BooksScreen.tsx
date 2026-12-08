@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSh
 import { SymbolView } from 'expo-symbols';
 import { books as builtInBooks, type Book } from './book';
 import type { BookEdition } from './bookCatalog';
+import type { BookCatalogStore } from './bookCatalogStore';
 import { downloadProgressLabel } from './downloadProgress';
 import type { Palette } from './readingAppearance';
 import { SectionHeader } from './SectionHeader';
@@ -22,11 +23,11 @@ export type BooksScreenProps = {
   localChapter(title: string): string;
   syncBanner: ReactNode;
   checkingBooks: boolean;
-  checkBookCatalog(manual: boolean): Promise<'current' | 'failed' | 'available' | null | undefined>;
+  checkBookCatalog: BookCatalogStore['checkBookCatalog'];
+  updates: ReturnType<BookCatalogStore['getSnapshot']>['library']['updates'];
   lastByBook: Record<string, string>;
   installedBooks: Record<string, BookEdition>;
   availableEdition(id: string): BookEdition | undefined;
-  isBundledEdition(edition: BookEdition): boolean;
   bookDownload: {id: string; progress: number} | null;
   openBook(book: Book): void;
   openBookInfo(book: Book): void;
@@ -36,7 +37,7 @@ export type BooksScreenProps = {
 
 export function BooksScreen({
   books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks,
-  checkBookCatalog, lastByBook, installedBooks, availableEdition, isBundledEdition, bookDownload,
+  checkBookCatalog, lastByBook, installedBooks, availableEdition, updates, bookDownload,
   openBook, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
   const [viewport, setViewport] = useState({width:0,height:0});
@@ -49,31 +50,23 @@ export function BooksScreen({
   const availableCoverHeight = viewport.height - 2 * GRID_PADDING - captionHeight;
   const coverHeight = Math.min(coverWidth * 1.45, Math.max(112, availableCoverHeight));
 
-  function updateFor(book: Book, showNew = false) {
-    const installed = installedBooks[book.id];
-    const latest = availableEdition(book.id);
-    if (!latest) return undefined;
-    if (!installed) return showNew ? latest : undefined;
-    return latest.version > installed.version ||
-      (latest.version === installed.version && latest.sha256 !== installed.sha256 && isBundledEdition(latest))
-      ? latest : undefined;
-  }
-
   async function refresh(book?: Book) {
-    const status = await checkBookCatalog(true);
-    if (!status) return;
-    if (status === 'failed') {
+    const result = await checkBookCatalog(true);
+    if (!result) return;
+    if (result === 'failed') {
       Alert.alert(t("Check for book updates"), t("Couldn’t check. Try again when online."));
       return;
     }
-    if (book) {
-      const edition = updateFor(book, true);
-      if (edition) showBookUpdate(book, edition);
-      else Alert.alert(t(book.title), t("No new edition is available for this book."));
-      return;
+    const matches = book ? result.filter(update => update.book.id === book.id) : result;
+    if (matches.length === 1) {
+      showBookUpdate(matches[0].book, matches[0].edition);
+    } else if (matches.length > 1) {
+      Alert.alert(t("What’s new"), matches.map(({book,edition}) =>
+        `${t(book.title)} · ${t("Version")} ${edition.version}\n${edition.notes}`).join('\n\n'));
+    } else {
+      Alert.alert(book ? t(book.title) : t("Check for book updates"),
+        book ? t("No new edition is available for this book.") : t("No new book updates."));
     }
-    Alert.alert(t("Check for book updates"), status === 'available'
-      ? t("New books or editions are available below.") : t("No new book updates."));
   }
 
   function showOptions(book: Book) {
@@ -102,7 +95,8 @@ export function BooksScreen({
           const last = item.passages.at(item.passages.indexOfId(lastByBook[item.id]));
           const installed = !!installedBooks[item.id];
           const latest = availableEdition(item.id);
-          const hasUpdate = !!updateFor(item);
+          const update = updates.find(entry => entry.book.id === item.id)?.edition;
+          const downloadEdition = update ?? (installed ? undefined : latest);
           const newBook = !builtInBooks.some(book => book.id === item.id) && !installed;
           const transfer = bookDownload?.id === item.id ? bookDownload : null;
           const progress = transfer ? Math.round(transfer.progress*100) : 0;
@@ -132,11 +126,6 @@ export function BooksScreen({
                 <View style={styles.cover}>
                   {item.cover ? <Image source={item.cover} style={styles.artwork} resizeMode="contain" accessibilityIgnoresInvertColors accessible={false}/>
                     : <View style={[styles.artwork,styles.center]}><SymbolView name={{ios:'book',android:'menu_book',web:'menu_book'}} size={42} tintColor={colors.muted}/></View>}
-                  {!transfer && (!installed || hasUpdate) && <View pointerEvents="none" style={styles.indicator}>
-                    <SymbolView name={hasUpdate
-                      ? {ios:'arrow.clockwise',android:'update',web:'update'}
-                      : {ios:'arrow.down.to.line',android:'download',web:'download'}} size={17} tintColor="#fff"/>
-                  </View>}
                 </View>
               </View>
               <View style={[styles.caption,{minHeight:captionHeight}]} pointerEvents="none">
@@ -144,6 +133,12 @@ export function BooksScreen({
                 {!!description && <Text numberOfLines={2} style={[styles.description,{color:colors.muted}]}>{description}</Text>}
               </View>
             </Pressable>
+            {!transfer && downloadEdition && <Pressable accessibilityRole="button"
+              accessibilityLabel={update ? formatUiMessage(t("Update {0}"), title) : `${t("Download")} ${title}`}
+              onPress={() => showBookUpdate(item, downloadEdition)}
+              style={[styles.indicator,{top:coverHeight-52}]}>
+              <SymbolView name={{ios:'arrow.down.to.line',android:'download',web:'download'}} size={17} tintColor="#fff"/>
+            </Pressable>}
             {transfer && <>
               <View pointerEvents="none" accessibilityRole="progressbar"
                 accessibilityLabel={`${title} ${translateUiVariant(t,'downloading','book cover')}`}
@@ -176,7 +171,7 @@ const styles = StyleSheet.create({
   caption:{paddingTop:8,paddingHorizontal:2,gap:2},
   title:{fontSize:17,lineHeight:22,fontWeight:'700'},
   description:{fontSize:13,lineHeight:18},
-  indicator:{position:'absolute',right:8,bottom:8,width:32,height:32,borderRadius:16,
+  indicator:{position:'absolute',right:8,width:44,height:44,borderRadius:22,
     backgroundColor:'rgba(18,14,11,0.82)',alignItems:'center',justifyContent:'center'},
   transfer:{position:'absolute',top:0,left:0,right:0,backgroundColor:'rgba(0,0,0,0.6)',borderRadius:10},
   progress:{color:'#fff',fontSize:16,fontWeight:'700',fontVariant:['tabular-nums']},

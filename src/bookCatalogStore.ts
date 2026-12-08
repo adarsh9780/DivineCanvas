@@ -3,7 +3,6 @@ import type { BookEdition } from './bookCatalog';
 import type { BookRepository } from './bookRepository';
 import { createFeatureStore } from './featureStore';
 
-type CheckStatus = 'current' | 'failed' | 'available' | null;
 const CHECK_INTERVAL = 5 * 60_000;
 
 export function createBookCatalogStore(repository: BookRepository, checksSupported: boolean, now = Date.now) {
@@ -11,6 +10,12 @@ export function createBookCatalogStore(repository: BookRepository, checksSupport
   let remote: BookEdition[] = [];
   let lastCheck = -Infinity;
   let pending = false;
+
+  function availableEdition(bookId: string) {
+    const baseline = repository.defaultEdition(bookId);
+    const published = remote.find(edition => edition.id === bookId);
+    return published && (!baseline || published.version > baseline.version) ? published : baseline;
+  }
 
   function buildLibrary() {
     const titles = new Map(builtInBooks.map(book => [book.id, book]));
@@ -23,14 +28,23 @@ export function createBookCatalogStore(repository: BookRepository, checksSupport
       const book = catalogBook(edition);
       if (book) titles.set(book.id, book);
     }
-    return {
-      books:[...titles.values()],
-      installedBooks:Object.fromEntries(installed.map(edition => [edition.id, edition])),
-    };
+    const books = [...titles.values()];
+    const installedBooks = Object.fromEntries(installed.map(edition => [edition.id, edition]));
+    const updates = books.flatMap(book => {
+      const edition = availableEdition(book.id);
+      if (!edition) return [];
+      const local = installedBooks[book.id];
+      const baseline = local ?? repository.defaultEdition(book.id);
+      const newer = !baseline || edition.version > baseline.version;
+      const replacesBundled = local && edition.version === local.version && edition.sha256 !== local.sha256
+        && repository.isBundledEdition(edition);
+      return newer || replacesBundled ? [{book,edition}] : [];
+    });
+    return {books, installedBooks, updates};
   }
 
   const state = createFeatureStore({
-    library:buildLibrary(), checkingBooks:false, bookCheckStatus:null as CheckStatus,
+    library:buildLibrary(), checkingBooks:false,
   });
 
   return {
@@ -40,38 +54,26 @@ export function createBookCatalogStore(repository: BookRepository, checksSupport
       installed = repository.installedEditions();
       state.update({...state.getSnapshot(), library:buildLibrary()});
     },
-    availableEdition(bookId: string) {
-      const bundled = repository.defaultEdition(bookId);
-      const published = remote.find(edition => edition.id === bookId);
-      return published && (!bundled || published.version > bundled.version) ? published : bundled;
-    },
+    availableEdition,
     async checkBookCatalog(manual = false) {
       const checkedAt = now();
       if (!checksSupported || pending || (!manual && checkedAt - lastCheck < CHECK_INTERVAL)) return;
       pending = true;
       lastCheck = checkedAt;
-      state.update({...state.getSnapshot(), checkingBooks:true, bookCheckStatus:null});
-      let bookCheckStatus: CheckStatus = null;
-      let library: ReturnType<typeof buildLibrary> | undefined;
+      state.update({...state.getSnapshot(), checkingBooks:true});
       try {
         remote = (await repository.checkForEditions()).filter(
           edition => builtInBooks.some(book => book.id === edition.id) || !!edition.chapters,
         );
-        library = buildLibrary();
-        if (manual) {
-          const {installedBooks} = library;
-          bookCheckStatus = remote.some(edition => {
-            const local = installedBooks[edition.id];
-            return local ? edition.version > local.version : !builtInBooks.some(book => book.id === edition.id);
-          }) ? 'available' : 'current';
-        }
+        const library = buildLibrary();
+        state.update({library, checkingBooks:false});
+        return library.updates;
       } catch {
-        if (manual) bookCheckStatus = 'failed';
+        state.update({...state.getSnapshot(), checkingBooks:false});
+        return 'failed' as const;
       } finally {
         pending = false;
-        state.update({library:library ?? state.getSnapshot().library, checkingBooks:false, bookCheckStatus});
       }
-      return bookCheckStatus;
     },
   };
 }

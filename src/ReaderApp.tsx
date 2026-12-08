@@ -627,7 +627,6 @@ export default function ReaderProvider({
   const libraryActions: BookLibraryActions = {
     activate:activateBooks, localChapter, lastByBook,
     syncPrompt:showSyncBanner ? {dismiss:dismissSyncBanner, signIn:() => {dismissSyncBanner(); openSettingsPage('account');}} : null,
-    isBundledEdition: edition => bookRepository.isBundledEdition(edition),
     openBook, openBookInfo, showBookUpdate,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]

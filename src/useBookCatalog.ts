@@ -31,6 +31,6 @@ export function useBookCatalogState<T>(catalog: BookCatalogStore, select: (state
 
 export function useBookLibraryCatalog() {
   const catalog = useBookCatalogStore();
-  const {library, checkingBooks, bookCheckStatus} = useBookCatalogState(catalog, state => state);
-  return {...library, checkingBooks, bookCheckStatus, availableEdition:catalog.availableEdition, checkBookCatalog:catalog.checkBookCatalog};
+  const {library, checkingBooks} = useBookCatalogState(catalog, state => state);
+  return {...library, checkingBooks, availableEdition:catalog.availableEdition, checkBookCatalog:catalog.checkBookCatalog};
 }
