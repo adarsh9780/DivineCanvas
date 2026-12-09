@@ -44,6 +44,122 @@
       "sha256": "c44031724d50b590773906f9d6f9e4a45bd4f18ceb0920919da58e78ff3c95ab",
       "asset": "mahabharata-hi.db",
       "release": "book-mahabharata-hi-v2"
+    },
+    {
+      "id": "bhakti-hanuman",
+      "title": "Hanuman Chalisa",
+      "version": 2,
+      "notes": "Original prayer, Hindi and English meanings, and cover art for offline reading.",
+      "languages": [
+        "sa",
+        "hi",
+        "en"
+      ],
+      "bytes": 32768,
+      "sha256": "bd1313c7dc4bd3a0d4509bf8e04ba7506ab243c301797d7cf5173676ed053cdd",
+      "asset": "bhakti-hanuman.db",
+      "release": "bhakti-v2",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "Hanuman Chalisa",
+          "start": 0,
+          "count": 43,
+          "idPrefix": "bhakti-hanuman:1"
+        }
+      ],
+      "cover": {
+        "asset": "hanuman-cover.jpg",
+        "bytes": 771833,
+        "sha256": "048ce29d31bce3275d2544d709d7b95792a85e1d8b0ccaf1b219313063c1162e"
+      }
+    },
+    {
+      "id": "bhakti-lakshmi-chalisa",
+      "title": "Lakshmi Chalisa",
+      "version": 2,
+      "notes": "Original prayer, Hindi and English meanings, and cover art for offline reading.",
+      "languages": [
+        "sa",
+        "hi",
+        "en"
+      ],
+      "bytes": 32768,
+      "sha256": "268123be30c8ea69ac236f1dec357fba9cd5706030d193d71e0f2441a5c45393",
+      "asset": "bhakti-lakshmi-chalisa.db",
+      "release": "bhakti-v2",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "Lakshmi Chalisa",
+          "start": 0,
+          "count": 44,
+          "idPrefix": "bhakti-lakshmi-chalisa:1"
+        }
+      ],
+      "cover": {
+        "asset": "lakshmi-chalisa-cover.jpg",
+        "bytes": 394706,
+        "sha256": "56ab872ff6f7b58225ded2d92c0f7b021d4581d721e2850a914a62b71e9fe7b8"
+      }
+    },
+    {
+      "id": "bhakti-jagdish",
+      "title": "Om Jai Jagdish Hare",
+      "version": 2,
+      "notes": "Original prayer, Hindi and English meanings, and cover art for offline reading.",
+      "languages": [
+        "sa",
+        "hi",
+        "en"
+      ],
+      "bytes": 24576,
+      "sha256": "f83ffd9022522831e3956ba451db4d3eb6c168a32d4cb3dec711b3e5fbdbb271",
+      "asset": "bhakti-jagdish.db",
+      "release": "bhakti-v2",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "Om Jai Jagdish Hare",
+          "start": 0,
+          "count": 8,
+          "idPrefix": "bhakti-jagdish:1"
+        }
+      ],
+      "cover": {
+        "asset": "jagdish-cover.jpg",
+        "bytes": 846824,
+        "sha256": "0f33a30119dfba797980459f5a35c5142d52609c2e9f3bbece7440b8bd86a84b"
+      }
+    },
+    {
+      "id": "bhakti-lakshmi-aarti",
+      "title": "Jai Lakshmi Mata",
+      "version": 2,
+      "notes": "Original prayer, Hindi and English meanings, and cover art for offline reading.",
+      "languages": [
+        "sa",
+        "hi",
+        "en"
+      ],
+      "bytes": 20480,
+      "sha256": "1afe4bf0e8a4d4ef3650baa466b890354857dc4953482ff89859de8f8209cc3d",
+      "asset": "bhakti-lakshmi-aarti.db",
+      "release": "bhakti-v2",
+      "chapters": [
+        {
+          "number": 1,
+          "title": "Jai Lakshmi Mata",
+          "start": 0,
+          "count": 8,
+          "idPrefix": "bhakti-lakshmi-aarti:1"
+        }
+      ],
+      "cover": {
+        "asset": "lakshmi-aarti-cover.jpg",
+        "bytes": 644441,
+        "sha256": "cdbf0350660fe46cdab1a5aabb985b0713f4c2febbe7bf731da79b396a99167d"
+      }
     }
   ]
 }

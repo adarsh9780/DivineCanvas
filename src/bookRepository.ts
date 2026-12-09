@@ -13,6 +13,7 @@ export interface BookTextReader {
 export interface BookRepository {
   checkForEditions(): Promise<BookEdition[]>;
   installedEditions(): BookEdition[];
+  installedCover?(edition: BookEdition): string | undefined;
   defaultEdition(id: string): BookEdition | undefined;
   isBundledEdition(edition: BookEdition): boolean;
   install(book: Book, edition: BookEdition, progress: (fraction: number) => void, signal: AbortSignal): Promise<void>;

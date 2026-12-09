@@ -1,4 +1,3 @@
-import { isBhaktiBook } from './bhaktiContent';
 import { translateUiVariant, localizeChapterTitle } from './uiTranslations';
 import { useBookCatalogState, useBookCatalogStore } from './useBookCatalog';
 import { useDictionary, useDictionaryState } from './DictionaryState';
@@ -206,7 +205,7 @@ function ProfileDownloadsPage({presentation:{colors,styles,appLanguage,t,setting
   return <ScrollView {...settingsScrollProps('downloads')} contentContainerStyle={styles.settingsList}>
           {runtimeAvailable && <VoiceModelStorage colors={colors} selections={voiceSelections} onRemove={removeModel} storageBusy={voiceDownload!==null}/>}
           <Text accessibilityRole="header" style={[styles.readingHeading,{marginTop:16}]}>{translateUiVariant(t, "Books", "downloaded books")}</Text>
-          {books.filter(book=>installedBooks[book.id] && !(isBhaktiBook(book.id) && installedBooks[book.id].version === 1)).map(book=>
+          {books.filter(book=>installedBooks[book.id]).map(book=>
             <View key={book.id} style={styles.settingsListRow}>
               <View style={styles.settingsMenuText}><Text style={styles.settingsMenuTitle}>{t(book.title)}</Text><Text style={styles.settingsMenuDescription}>{(installedBooks[book.id].bytes/1e6).toFixed(1)} MB</Text></View>
               {removeResourceButton(t(book.title),()=>confirmRemoveBook(book))}

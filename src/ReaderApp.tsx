@@ -718,7 +718,7 @@ export default function ReaderProvider({
                     <BookInformationContext.Provider value={{
                       bookInfo, clear:clearBookInfo,
                       onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);},
-                      removeLabel:bookInfo && installedBooks[bookInfo.id] && !(isBhaktiBook(bookInfo.id) && bookRepository.isBundledEdition(installedBooks[bookInfo.id])) ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
+                      removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
                     }}>
                       <ChapterNavigationContext.Provider value={{items:chapterItems, onSelect:selectChapter}}>
                         <SavedPassagesContext.Provider value={{items:savedItems, onSelect:jump, activate:activateSaved}}>

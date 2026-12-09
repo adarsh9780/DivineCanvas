@@ -111,7 +111,7 @@ export function BooksScreen({
               ? formatUiMessage(t('Chapter {0} · Verse {1}'), last.chapter, passageNumber ?? last.label)
               : formatUiMessage(t('{0} · Passage {1}'), localChapter(last.chapterTitle), passageNumber ?? last.label)
               : t('Not started')
-            : latest ? `${(latest.bytes/1e6).toFixed(1)} MB` : undefined;
+            : latest ? `${((latest.bytes+(latest.cover?.bytes ?? 0))/1e6).toFixed(1)} MB` : undefined;
           return <View style={{width:coverWidth}}>
             <Pressable accessibilityRole="button" accessibilityLabel={label}
               accessibilityHint={formatUiMessage(t('Press and hold for book options{0}'),description ? ` · ${description}` : '')}

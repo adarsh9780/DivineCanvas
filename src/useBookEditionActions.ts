@@ -29,7 +29,7 @@ export function useBookEditionActions({catalog,transfers,appLanguage,t,freedStor
   function showBookUpdate(book:Book, edition:BookEdition) {
     const {installedBooks} = catalog.getSnapshot().library;
     const title = installedBooks[book.id] ? (formatUiMessage(t("Update {0}"), t(book.title))) : t(book.title);
-    const details = `${t("Version")} ${edition.version} · ${(edition.bytes / 1e6).toFixed(1)} MB\n\n${t("What’s new")}\n${edition.notes}`;
+    const details = `${t("Version")} ${edition.version} · ${((edition.bytes + (edition.cover?.bytes ?? 0)) / 1e6).toFixed(1)} MB\n\n${t("What’s new")}\n${edition.notes}`;
     Alert.alert(title, details, [
       {text:t('Cancel'), style:'cancel'},
       {text:t("Download"), onPress:() => void installBook(book, false, edition)},

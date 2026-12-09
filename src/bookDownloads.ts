@@ -1,7 +1,6 @@
-import { bundledPrayers, openBundledPrayer } from './bhaktiContent';
 import type { BookRepository } from './bookRepository';
 import { sqliteBookText } from './sqliteBookText';
-import { editionURL, parseCatalog, parseEdition, catalogURL, type BookEdition } from './bookCatalog';
+import { editionCoverURL, editionURL, parseCatalog, parseEdition, catalogURL, type BookEdition } from './bookCatalog';
 import { hindiBookPreview } from './hindiBookPreview';
 import { transferFraction } from './downloadProgress';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -11,7 +10,6 @@ import type { Book } from './book';
 import initialCatalog from './data/book-catalog-v1.json';
 
 const initial = Object.fromEntries(parseCatalog(initialCatalog).map(edition => [edition.id, edition]));
-const prayers = new Map(bundledPrayers.map(prayer => [prayer.edition.id, prayer]));
 const folder = () => new Directory(Paths.document, 'downloaded-books-v1');
 const editionsFolder = () => new Directory(folder(), 'editions');
 const bookFolder = (id:string) => new Directory(editionsFolder(), id);
@@ -35,14 +33,12 @@ function bundledEdition(id:string) {
 }
 
 export function defaultBookEdition(id:string): BookEdition | undefined {
-  const prayer = prayers.get(id);
-  if (prayer) return prayer.edition;
   const bundled = bundledEdition(id);
   return bundled ? {...bundled, languages:[...bundled.languages]} : initial[id];
 }
 
 export const isBundledBookEdition = (edition:BookEdition) =>
-  hindiBookPreview[edition.id]?.sha256 === edition.sha256 || prayers.get(edition.id)?.edition.sha256 === edition.sha256;
+  hindiBookPreview[edition.id]?.sha256 === edition.sha256;
 
 type Installed = {edition:BookEdition; file:File; versionFolder?:Directory};
 
@@ -81,13 +77,13 @@ function installedBook(id:string): Installed | undefined {
 }
 
 export function installedBookEditions(): BookEdition[] {
-  if (Platform.OS === 'web') return bundledPrayers.map(prayer => prayer.edition);
+  if (Platform.OS === 'web') return [];
   const root = editionsFolder();
-  const ids = new Set([...Object.keys(initial), ...prayers.keys()]);
+  const ids = new Set(Object.keys(initial));
   if (root.exists) for (const entry of root.list()) {
     if (entry instanceof Directory && /^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.name)) ids.add(entry.name);
   }
-  return [...ids].flatMap(id => { const current = installedBook(id); const bundled = prayers.get(id); return current ? [current.edition] : bundled ? [bundled.edition] : []; });
+  return [...ids].flatMap(id => { const current = installedBook(id); return current ? [current.edition] : []; });
 }
 
 function cleanup(target: File | Directory | undefined) {
@@ -124,7 +120,7 @@ async function validateBook(staging:Directory, book:Book, edition:BookEdition, s
 export async function downloadBook(book:Book, edition:BookEdition, onProgress:(value:number)=>void, signal:AbortSignal):Promise<void> {
   if (Platform.OS === 'web') throw Error('Book downloads are only available in the mobile app.');
   const previous = installedBook(book.id);
-  const existingChapters = previous?.edition.chapters ?? prayers.get(book.id)?.edition.chapters;
+  const existingChapters = previous?.edition.chapters;
   if (existingChapters && !initial[book.id]) {
     const old = existingChapters;
     if (old.length !== edition.chapters?.length || old.some((c, i) => {
@@ -140,18 +136,28 @@ export async function downloadBook(book:Book, edition:BookEdition, onProgress:(v
   cleanup(staging);
   staging.create();
   const file = new File(staging,'book.db');
+  const totalSize = edition.bytes + (edition.cover?.bytes ?? 0);
   try {
     const preview = hindiBookPreview[book.id];
     if (preview?.sha256 === edition.sha256) {
       await SQLite.importDatabaseFromAssetAsync(file.name, {assetId:preview.assetId}, staging.uri);
     } else {
       const task = File.createDownloadTask(editionURL(edition),file,{signal,onProgress:({bytesWritten,totalBytes}) =>
-        onProgress(transferFraction(bytesWritten,totalBytes,edition.bytes))});
+        onProgress(edition.cover ? transferFraction(bytesWritten,totalSize,totalSize)
+          : transferFraction(bytesWritten,totalBytes,edition.bytes))});
       if (!await task.downloadAsync()) throw Error('Could not download this book.');
     }
     checkCancellation(signal);
     if (file.size !== edition.bytes || await file.digest('SHA-256') !== edition.sha256) throw Error('The book download could not be verified.');
     await validateBook(staging,book,edition,signal);
+    const coverURL = editionCoverURL(edition);
+    if (coverURL && edition.cover) {
+      const cover = new File(staging,'cover.jpg');
+      const task = File.createDownloadTask(coverURL,cover,{signal,onProgress:({bytesWritten}) =>
+        onProgress(transferFraction(edition.bytes + bytesWritten,totalSize,totalSize))});
+      if (!await task.downloadAsync() || cover.size !== edition.cover.bytes
+        || await cover.digest('SHA-256') !== edition.cover.sha256) throw Error('The cover download could not be verified.');
+    }
     await new File(staging,'edition.json').write(JSON.stringify(edition));
     checkCancellation(signal);
     if (target.exists && !readInstalled(target,book.id)) target.delete();
@@ -182,20 +188,14 @@ export function removeBookFile(id:string):void {
 export const offlineBookRepository: BookRepository = {
   checkForEditions: fetchBookCatalog,
   installedEditions: installedBookEditions,
+  installedCover(edition) {
+    if (!edition.cover) return;
+    const cover = new File(bookFolder(edition.id),versionName(edition),'cover.jpg');
+    if (cover.size === edition.cover.bytes) return cover.uri;
+  },
   defaultEdition: defaultBookEdition,
   isBundledEdition: isBundledBookEdition,
   install: downloadBook,
-  async open(id) {
-    const prayer = prayers.get(id);
-    if (prayer && Platform.OS === 'web') return openBundledPrayer(prayer);
-    if (prayer && !installedBook(id)) {
-      const directory = new Directory(Paths.cache,'bhakti-bundled');
-      directory.create({idempotent:true,intermediates:true});
-      const name = `${versionName(prayer.edition)}-${prayer.edition.asset}`;
-      await SQLite.importDatabaseFromAssetAsync(name,{assetId:prayer.assetId()},directory.uri);
-      return sqliteBookText(await SQLite.openDatabaseAsync(name,{useNewConnection:true},directory.uri));
-    }
-    return sqliteBookText(await openBookDatabase(id));
-  },
+  async open(id) { return sqliteBookText(await openBookDatabase(id)); },
   remove: removeBookFile,
 };

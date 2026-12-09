@@ -8,6 +8,7 @@ export type CatalogChapter = {number:number; title:string; start:number; count:n
 export type BookEdition = {
   id:string; version:number; title:string; notes:string; languages:ReadingLanguage[];
   bytes:number; sha256:string; asset:string; release:string; chapters?:CatalogChapter[];
+  cover?: {asset:string; bytes:number; sha256:string};
 };
 
 export function parseEdition(value: unknown): BookEdition | undefined {
@@ -22,6 +23,12 @@ export function parseEdition(value: unknown): BookEdition | undefined {
     || typeof e.release !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(e.release)
     || !Array.isArray(e.languages) || !e.languages.length || new Set(e.languages).size !== e.languages.length
     || !e.languages.every(language => languages.includes(language))) return;
+  if (e.cover !== undefined) {
+    const cover = e.cover;
+    if (!cover || typeof cover.asset !== 'string' || !/^[a-zA-Z0-9_-]+\.jpg$/.test(cover.asset)
+      || !Number.isSafeInteger(cover.bytes) || cover.bytes < 1 || cover.bytes > 10_000_000
+      || typeof cover.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(cover.sha256)) return;
+  }
   if (e.chapters !== undefined) {
     if (!Array.isArray(e.chapters) || !e.chapters.length || e.chapters.length > 3000) return;
     const numbers = new Set<number>();
@@ -51,3 +58,6 @@ export function parseCatalog(data: unknown): BookEdition[] {
 }
 
 export const editionURL = (edition: BookEdition) => releasePrefix + edition.release + '/' + edition.asset;
+
+export const editionCoverURL = (edition: BookEdition) =>
+  edition.cover ? releasePrefix + edition.release + '/' + edition.cover.asset : undefined;

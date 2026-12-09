@@ -26,7 +26,10 @@ export function createBookCatalogStore(repository: BookRepository, checksSupport
     }
     for (const edition of installed) {
       const book = catalogBook(edition);
-      if (book) titles.set(book.id, book);
+      if (book) {
+        const cover = repository.installedCover?.(edition);
+        titles.set(book.id, cover ? {...book,cover:{uri:cover}} : book);
+      }
     }
     const books = [...titles.values()];
     const installedBooks = Object.fromEntries(installed.map(edition => [edition.id, edition]));
