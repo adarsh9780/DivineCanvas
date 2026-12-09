@@ -1,7 +1,7 @@
 import { formatUiMessage, translateUiVariant } from './uiTranslations';
 import { bhaktiCategory, isBhaktiBook } from './bhaktiContent';
 import { MusicControl } from './MusicControl';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { books as builtInBooks, type Book } from './book';
@@ -23,7 +23,6 @@ export type BooksScreenProps = {
   appLanguage: string;
   t(text: string): string;
   localChapter(title: string): string;
-  syncBanner: ReactNode;
   checkingBooks: boolean;
   checkBookCatalog: BookCatalogStore['checkBookCatalog'];
   updates: ReturnType<BookCatalogStore['getSnapshot']>['library']['updates'];
@@ -38,7 +37,7 @@ export type BooksScreenProps = {
 };
 
 export function BooksScreen({
-  books, bhakti = false, colors, appLanguage, t, localChapter, syncBanner, checkingBooks,
+  books, bhakti = false, colors, appLanguage, t, localChapter, checkingBooks,
   checkBookCatalog, lastByBook, installedBooks, availableEdition, updates, bookDownload,
   openBook, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
@@ -91,7 +90,7 @@ export function BooksScreen({
       setViewport(current => current.width === width && current.height === height ? current : {width,height})}>
       {coverWidth > 0 && <FlatList
         style={{width:gridWidth}} contentContainerStyle={styles.grid} columnWrapperStyle={styles.gridRow}
-        numColumns={2} data={books.filter(book => isBhaktiBook(book.id) === bhakti)} ListHeaderComponent={syncBanner ? <>{syncBanner}</> : undefined}
+        numColumns={2} data={books.filter(book => isBhaktiBook(book.id) === bhakti)}
         keyExtractor={book => book.id}
         renderItem={({item}) => {
           const last = item.passages.at(item.passages.indexOfId(lastByBook[item.id]));

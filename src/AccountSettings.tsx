@@ -4,6 +4,8 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInpu
 import { AccountRequestError, deleteAccount, loadAccountSession, refreshAccountProfile, requestEmailCode, saveAccountProfile, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
 import type { Palette } from './readingAppearance';
 
+const showPhoneField = false;
+
 type Profile = Pick<AccountSession, 'email' | 'name' | 'userId'>;
 
 export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncEnabled, onSyncChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void; syncEnabled: boolean; onSyncChange?: (value: boolean) => Promise<void> }) {
@@ -90,11 +92,11 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
     }
   }
 
-  const profileChanged = !!session && (name.trim() !== (session.name ?? '') || contact.trim().replace(/[ ()-]/g, '') !== (session.contact ?? ''));
+  const profileChanged = !!session && (name.trim() !== (session.name ?? '') || (showPhoneField && contact.trim().replace(/[ ()-]/g, '') !== (session.contact ?? '')));
 
   async function saveProfile() {
     if (!session || working.current || !profileChanged) return;
-    const phone = contact.trim().replace(/[ ()-]/g, '');
+    const phone = showPhoneField ? contact.trim().replace(/[ ()-]/g, '') : session.contact ?? '';
     if (phone && !/^\+?\d{7,15}$/.test(phone)) {
       setError(t("Enter a valid phone number."));
       return;
@@ -222,10 +224,12 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
         onSubmitEditing={() => void saveProfile()}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}
       />
+      {showPhoneField && <>
       <Text style={[styles.label, { color: colors.ink }]}>{t("Phone number (optional)")}</Text>
       <TextInput accessibilityLabel={t("Phone number (optional)")}
         autoComplete="tel" keyboardType="phone-pad" maxLength={24} editable={!busy} value={contact} onChangeText={setContact}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}/>
+      </>}
     </View>}
     {!!error && <Text accessibilityRole="alert" style={{ color: colors.ink }}>{error}</Text>}
     {session ? <>

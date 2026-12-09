@@ -3,7 +3,7 @@ import { useFocusEffect, useIsFocused } from 'expo-router';
 import { useAppLanguage } from './AppLanguage';
 import { BookLibraryContext, useBookTransfers } from './BookRouteState';
 import { BooksScreen } from './BooksScreen';
-import { BooksSyncBanner } from './BooksSyncBanner';
+import { SignInPrompt } from './SignInPrompt';
 import { BooksSurface } from './BooksSurface';
 import { palettes } from './readingAppearance';
 import { useTabState } from './TabState';
@@ -19,8 +19,9 @@ export function BookCollectionTab({bhakti = false}: {bhakti?: boolean}) {
   const activate = library?.activate;
   useFocusEffect(useCallback(() => {activate?.();}, [activate]));
   if (!library) throw new Error('Missing book library provider');
-  const syncPrompt = bhakti ? null : library.syncPrompt;
+  const syncPrompt = !bhakti && focused ? library.syncPrompt : null;
   return <BooksSurface focused={focused}>
-    <BooksScreen bhakti={bhakti} {...library} {...catalog} syncBanner={syncPrompt && <BooksSyncBanner colors={colors} {...syncPrompt}/>} bookDownload={download} cancelDownload={cancel} colors={colors} appLanguage={appLanguage} t={t}/>
+    <BooksScreen bhakti={bhakti} {...library} {...catalog} bookDownload={download} cancelDownload={cancel} colors={colors} appLanguage={appLanguage} t={t}/>
+    {syncPrompt && <SignInPrompt colors={colors} {...syncPrompt}/>}
   </BooksSurface>;
 }

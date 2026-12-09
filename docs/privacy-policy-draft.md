@@ -28,7 +28,7 @@ The downloaded voice model generates speech on your device. Dictionary lookup us
 
 ## Accounts, advertising and analytics
 
-Reading is available without an account. If you sign in, Appwrite processes your email address and stores your profile name and optional phone number. You can clear your phone number in Account. The number is not used for sign-in, SMS, or translation reports.
+Reading is available without an account. If you sign in, Appwrite processes your email address and stores your profile name. Accounts created with earlier versions may retain an optional phone number. Previously saved numbers are unused for sign-in, SMS and translation reports.
 
 If you enable sync, Appwrite receives book and passage IDs and reading timestamps. Turning sync off stops this device from syncing. Use Delete account in Profile to remove your account and its synced positions.
 

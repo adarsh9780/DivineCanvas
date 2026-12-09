@@ -77,7 +77,8 @@ export default function ReaderProvider({
   const db = useRef<SQLite.SQLiteDatabase | null>(null);
   const [ready, setReady] = useState(false);
   const [profile, setProfile] = useState<Pick<AccountSession, 'email' | 'name' | 'userId'> | null>(null);
-  const [syncBannerDismissed, setSyncBannerDismissed] = useState(true);
+  const [lastSignInPrompt, setLastSignInPrompt] = useState(0);
+  const [foregroundTime, setForegroundTime] = useState(() => Date.now());
   const [profileLoaded, setProfileLoaded] = useState(false);
   const profileUpdated = useRef(false);
   const updateProfile = useCallback((session: Pick<AccountSession, 'email' | 'name' | 'userId'> | null) => {
@@ -179,7 +180,10 @@ export default function ReaderProvider({
   const downloadedMusic = useMusicLibraryState(state => state.downloadedMusic);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
+    const subscription = AppState.addEventListener('change', state => {
+      setAppActive(state === 'active');
+      if (state === 'active') setForegroundTime(Date.now());
+    });
     return () => subscription.remove();
   }, []);
 
@@ -227,11 +231,11 @@ export default function ReaderProvider({
       const savedLanguage = lang?.value;
       session.openBook(selectedBook,allLast[selectedBook.id],
         savedLanguage === 'en' || savedLanguage === 'hi' || savedLanguage === 'sa' ? savedLanguage : 'hi');
-      const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'books-sync-banner-dismissed', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
+      const appearanceRows = await database.getAllAsync<{key: string; value: string}>("SELECT key, value FROM settings WHERE key IN ('background', 'font-size', 'gita-backgrounds', 'chapter-background-overrides', 'chapter-background-seeds', 'reader-walkthrough-seen', 'sign-in-prompt-last-shown', 'default-fullscreen', 'color-theme', 'image-tone', 'image-blur', 'music-enabled', 'music-everywhere', 'music-volume', 'music-order', 'music-excluded', 'music-current', 'background-reading-audio', 'auto-scroll-enabled', 'auto-scroll-seconds', 'voice-selections')");
       const values = Object.fromEntries(appearanceRows.map(row => [row.key, row.value]));
       setVoiceSettings(values['voice-selections']);
       hydrateWalkthrough(values['reader-walkthrough-seen']);
-      setSyncBannerDismissed(values['books-sync-banner-dismissed'] === 'true');
+      setLastSignInPrompt(Number(values['sign-in-prompt-last-shown']) || 0);
       hydratePlayback(values);
       await hydrateAppearance(values);
       setReady(true);
@@ -618,16 +622,18 @@ export default function ReaderProvider({
       else if (id==='settings') router.navigate('/settings');
     },
   };
-  function dismissSyncBanner() {
-    setSyncBannerDismissed(true);
-    void setting('books-sync-banner-dismissed', 'true').catch(() => {});
+  function dismissSignInPrompt() {
+    const now = Date.now();
+    setLastSignInPrompt(now);
+    void setting('sign-in-prompt-last-shown', String(now)).catch(() => {});
   }
 
-  const showSyncBanner = ready && profileLoaded && !profile && !syncBannerDismissed
+  const offerSignInPrompt = ready && profileLoaded && !profile && appActive
+    && foregroundTime - lastSignInPrompt >= 14 * 24 * 60 * 60 * 1000
     && Platform.OS !== 'web' && accountEnabled && readingSyncAvailable;
   const libraryActions: BookLibraryActions = {
     activate:activateBooks, localChapter, lastByBook,
-    syncPrompt:showSyncBanner ? {dismiss:dismissSyncBanner, signIn:() => {dismissSyncBanner(); openSettingsPage('account');}} : null,
+    syncPrompt:offerSignInPrompt ? {dismiss:dismissSignInPrompt, signIn:() => {dismissSignInPrompt(); openSettingsPage('account');}} : null,
     openBook, openBookInfo, showBookUpdate,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
