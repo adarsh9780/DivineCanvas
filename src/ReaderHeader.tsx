@@ -12,6 +12,7 @@ export type ReaderHeaderState = {
   compact: boolean;
   title: string;
   language: ReadingLanguage;
+  prayer?: boolean;
   menuOpen: boolean;
   bookActions: ComponentProps<typeof MenuView>['actions'];
   audioActions: ComponentProps<typeof MenuView>['actions'];
@@ -53,7 +54,7 @@ export function ReaderHeaderControls({colors}: {colors:Palette}) {
   const signal = (compact: boolean) => header.narrationError
     ? <Text style={[styles.error, compact && styles.compactError]}>!</Text>
     : header.narrationLoading ? <ActivityIndicator color={compact ? colors.accent : colors.ink} size="small"/> : null;
-  const languageName = header.language === 'en' ? t('English') : header.language === 'hi' ? t('Hindi') : t('Sanskrit');
+  const languageName = header.prayer ? t(header.language === 'en' ? 'English meaning' : header.language === 'hi' ? 'Hindi meaning' : 'Original') : header.language === 'en' ? t('English') : header.language === 'hi' ? t('Hindi') : t('Sanskrit');
 
   return <View style={styles.row}>
     {header.compact ? (Platform.OS === 'web' ? <Pressable accessibilityRole="button" accessibilityLabel={audioLabel}
@@ -74,7 +75,7 @@ export function ReaderHeaderControls({colors}: {colors:Palette}) {
     </>}
     <Pressable accessibilityRole="button" accessibilityLabel={`${hindi ? 'पाठ की भाषा बदलें। वर्तमान:' : 'Switch reading language. Current:'} ${languageName}`}
       onPress={header.switchLanguage} onLayout={event => header.measureLanguage(event.nativeEvent.layout.width)} style={[styles.language, {backgroundColor:colors.white}]}>
-      <Text style={[styles.languageText, {color:colors.ink}]}>{header.language === 'en' ? t('English ▾') : header.language === 'hi' ? 'हिन्दी ▾' : 'संस्कृत ▾'}</Text>
+      <Text style={[styles.languageText, {color:colors.ink}]}>{header.prayer ? `${languageName} ▾` : header.language === 'en' ? t('English ▾') : header.language === 'hi' ? 'हिन्दी ▾' : 'संस्कृत ▾'}</Text>
     </Pressable>
     {Platform.OS === 'web' ? <Pressable accessibilityRole="button" accessibilityLabel={bookMenu} accessibilityState={{expanded:header.menuOpen}}
       onPress={header.enterMenu} style={styles.button}>

@@ -9,6 +9,7 @@ import { useReaderMusicPlayback } from './useReaderMusicPlayback';
 import { usePlaybackPreferencesState } from './usePlaybackPreferences';
 import { useAnnotationsState } from './useAnnotations';
 import { ReaderWalkthroughProvider, useReaderWalkthrough } from './useReaderWalkthrough';
+import { isBhaktiBook } from './bhaktiContent';
 import { usePathname, useRouter } from 'expo-router';
 import { useTabState } from './TabState';
 import { BookInformationContext, BookLibraryContext, BookTransfersContext, ChapterNavigationContext, SavedPassagesContext, type BookLibraryActions } from './BookRouteState';
@@ -67,7 +68,7 @@ export default function ReaderProvider({
   const {appLanguage, t} = useAppLanguage();
   const router = useRouter();
   const pathname = usePathname();
-  const isBooksActive = pathname==='/' || pathname==='/reader';
+  const isBooksActive = pathname==='/' || pathname==='/reader' || pathname==='/bhakti/reader';
   const insets = useSafeAreaInsets();
   const { height, width, fontScale } = useWindowDimensions();
 
@@ -111,7 +112,7 @@ export default function ReaderProvider({
   const colors = palettes[colorTheme];
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [screen, setScreen] = useState<Screen>('books');
-  const bookCatalog = useBookCatalog(bookRepository, pathname === '/' && screen === 'books');
+  const bookCatalog = useBookCatalog(bookRepository, (pathname === '/' && screen === 'books') || pathname === '/bhakti');
   const {books, installedBooks} = useBookCatalogState(bookCatalog, state => state.library);
   const {refreshInstalled} = bookCatalog;
   const startupBooks = useRef(books);
@@ -155,7 +156,7 @@ export default function ReaderProvider({
   function showWord(word: string, lang: 'en' | 'hi' | 'sa') {
     const open = dictionary.getSnapshot().lookup !== null;
     const result = dictionary.show(word, lang);
-    if (!open) router.push('/dictionary-sheet');
+    if (!open) router.push(pathname.startsWith('/bhakti') ? '/bhakti/dictionary-sheet' : '/dictionary-sheet');
     return result;
   }
   const [speechCacheBytes,setSpeechCacheBytes] = useState(0);
@@ -168,7 +169,7 @@ export default function ReaderProvider({
     stopReadAloud,resumeReadAloud,pauseReadAloud,
   } = useReaderNarrationTransport({activeBook, getPosition:session.getPosition, backgroundReadingAudio, t});
   const readingAudioAllowed = appActive || nativeBackgroundAudio;
-  const readingOpen = screen === 'read' && pathname === '/reader';
+  const readingOpen = screen === 'read' && (pathname === '/reader' || pathname === '/bhakti/reader');
   const {previewMusic, setPreviewMusic, pauseMusic, retryMusic, setMusicError, musicFailed, waitingForMusic}
     = useReaderMusicPlayback({
       appLanguage, narrationPlayer, nativeBackgroundAudio, narrationOwnsControls, readAloud, readAloudRef,
@@ -285,7 +286,7 @@ export default function ReaderProvider({
     }
   }
 
-  function openNote(id:string) {setEditing(id); router.push('/note-editor');}
+  function openNote(id:string) {setEditing(id); router.push(pathname.startsWith('/bhakti') ? '/bhakti/note-editor' : '/note-editor');}
   const profileUserId = profile?.userId;
   const {readingSyncEnabled, setReadingSync} = useReadingPositionSync({
     db, ready, appActive, profileUserId, books, setting, createProgressStore,
@@ -330,7 +331,7 @@ export default function ReaderProvider({
       setSharingId(null);
     }
   }
-  function openBookInfo(book:Book) { setBookInfo(book); router.push('/book-info'); }
+  function openBookInfo(book:Book) { setBookInfo(book); router.push(isBhaktiBook(book.id) ? '/bhakti/book-info' : '/book-info'); }
   const {
     installed:modelInstalled, downloadBytes:modelDownloadBytes, storageBytes:voiceStorageBytes,
     runtimeAvailable, voiceSelections, modelRevision, downloadingModel, voiceDownload,
@@ -488,12 +489,12 @@ export default function ReaderProvider({
     if (!justDownloaded && bookTransfers.getSnapshot()?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
-    const {position:next,language:targetLanguage} = session.openBook(book,lastByBook[book.id]);
+    const {position:next,language:targetLanguage} = session.openBook(book,lastByBook[book.id],isBhaktiBook(book.id) ? 'sa' : undefined);
     clearSelection();
     setImmersive(defaultImmersive);
     setScreen('read');
     if (startReading) {
-      router.navigate('/reader');
+      router.navigate(isBhaktiBook(book.id) ? '/bhakti/reader' : '/reader');
       if (runtimeAvailable && modelInstalled(voiceSelections[targetLanguage].model)) {
         if (autoScrollEnabled) {
           setAutoScrollEnabled(false);
@@ -504,7 +505,7 @@ export default function ReaderProvider({
         if (passage) requestVoice(passage,book.id,targetLanguage);
       }
     } else {
-      router.push('/reader');
+      router.push(isBhaktiBook(book.id) ? '/bhakti/reader' : '/reader');
     }
     offerWalkthrough();
     savePreference('active-book', book.id);
@@ -547,7 +548,7 @@ export default function ReaderProvider({
     label:musicActionLabel, disabled:!ready, loading:waitingForMusic,
     failed:musicFailed && musicRequested, playing:musicRequested, toggle:toggleReadingMusic,
   }), [musicActionLabel, ready, waitingForMusic, musicFailed, musicRequested, toggleReadingMusic]);
-  const hideTabs = screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname==='/note-editor' || pathname==='/dictionary-sheet')));
+  const hideTabs = screen==='read' && ((isBooksActive && (Platform.OS!=='web' || immersive || readerMenuOpen)) || (Platform.OS!=='web' && (pathname.endsWith('/note-editor') || pathname.endsWith('/dictionary-sheet'))));
   useLayoutEffect(() => {
     const current = tabStore.getSnapshot();
     if (current.hideTabs !== hideTabs) tabStore.update({...current,hideTabs});
@@ -588,9 +589,9 @@ export default function ReaderProvider({
             {id:'settings',title:profileTitle},
           ];
   const headerState: ReaderHeaderState = {
-    compact:compactReaderControls, title:t(activeBook.title), language, menuOpen:readerMenuOpen,
+    compact:compactReaderControls, title:t(activeBook.title), language, prayer:isBhaktiBook(activeBook.id), menuOpen:readerMenuOpen,
     narrationLabel:narrationActionLabel, narrationError, narrationLoading, narrationUnavailable, readAloud,
-    showChapters:() => { cancelPendingLanguageTap(); router.push('/chapters'); },
+    showChapters:() => { cancelPendingLanguageTap(); router.push(pathname.startsWith('/bhakti') ? '/bhakti/chapters' : '/chapters'); },
     switchLanguage:switchReadingLanguage, measureLanguage:setLanguageControlWidth,
     enterMenu:() => { cancelPendingLanguageTap(); setReaderMenuOpen(true); },
     exitMenu:() => setReaderMenuOpen(false),
@@ -611,7 +612,7 @@ export default function ReaderProvider({
       if (id==='like') void toggle(currentPassage.id);
       else if (id==='note') openNote(currentPassage.id);
       else if (id==='report') openTranslationReport();
-      else if (id==='saved') {savedFromReaderMenu.current=false; setScreen('saved'); router.push('/saved');}
+      else if (id==='saved') {savedFromReaderMenu.current=false; setScreen('saved'); router.push(pathname.startsWith('/bhakti') ? '/bhakti/saved' : '/saved');}
       else if (id==='images') openChapterImages(null);
       else if (id==='shuffle') shuffleChapterImages(activeBook,passages.at(index)?.chapter);
       else if (id==='settings') router.navigate('/settings');
@@ -695,7 +696,7 @@ export default function ReaderProvider({
         if (id === 'saved') {
           savedFromReaderMenu.current=true;
           setScreen('saved');
-          router.push('/saved');
+          router.push(pathname.startsWith('/bhakti') ? '/bhakti/saved' : '/saved');
         } else headerState.onBookAction(id);
       },
     } : null,
@@ -717,7 +718,7 @@ export default function ReaderProvider({
                     <BookInformationContext.Provider value={{
                       bookInfo, clear:clearBookInfo,
                       onRemove:() => {if (bookInfo) confirmRemoveBook(bookInfo);},
-                      removeLabel:bookInfo && installedBooks[bookInfo.id] ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
+                      removeLabel:bookInfo && installedBooks[bookInfo.id] && !(isBhaktiBook(bookInfo.id) && bookRepository.isBundledEdition(installedBooks[bookInfo.id])) ? freedStorage(installedBooks[bookInfo.id].bytes) : undefined,
                     }}>
                       <ChapterNavigationContext.Provider value={{items:chapterItems, onSelect:selectChapter}}>
                         <SavedPassagesContext.Provider value={{items:savedItems, onSelect:jump, activate:activateSaved}}>

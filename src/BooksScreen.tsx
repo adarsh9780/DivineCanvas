@@ -1,4 +1,5 @@
 import { formatUiMessage, translateUiVariant } from './uiTranslations';
+import { bhaktiCategory, isBhaktiBook } from './bhaktiContent';
 import { MusicControl } from './MusicControl';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -17,6 +18,7 @@ const CAPTION_HEIGHT = 68;
 
 export type BooksScreenProps = {
   books: Book[];
+  bhakti?: boolean;
   colors: Palette;
   appLanguage: string;
   t(text: string): string;
@@ -36,7 +38,7 @@ export type BooksScreenProps = {
 };
 
 export function BooksScreen({
-  books, colors, appLanguage, t, localChapter, syncBanner, checkingBooks,
+  books, bhakti = false, colors, appLanguage, t, localChapter, syncBanner, checkingBooks,
   checkBookCatalog, lastByBook, installedBooks, availableEdition, updates, bookDownload,
   openBook, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
@@ -57,7 +59,7 @@ export function BooksScreen({
       Alert.alert(t("Check for book updates"), t("Couldn’t check. Try again when online."));
       return;
     }
-    const matches = book ? result.filter(update => update.book.id === book.id) : result;
+    const matches = result.filter(({book: candidate}) => book ? candidate.id === book.id : isBhaktiBook(candidate.id) === bhakti);
     if (matches.length === 1) {
       showBookUpdate(matches[0].book, matches[0].edition);
     } else if (matches.length > 1) {
@@ -76,7 +78,7 @@ export function BooksScreen({
   }
 
   return <>
-    <SectionHeader title={t('Books')} colors={colors} action={<View style={styles.headerActions}>
+    <SectionHeader title={t(bhakti ? 'Bhakti' : 'Books')} colors={colors} action={<View style={styles.headerActions}>
       {canCheck && <Pressable accessibilityRole="button" accessibilityLabel={t("Check for book updates")}
         accessibilityState={{disabled:checkingBooks,busy:checkingBooks}} disabled={checkingBooks}
         onPress={() => void refresh()} style={styles.headerButton}>
@@ -89,7 +91,7 @@ export function BooksScreen({
       setViewport(current => current.width === width && current.height === height ? current : {width,height})}>
       {coverWidth > 0 && <FlatList
         style={{width:gridWidth}} contentContainerStyle={styles.grid} columnWrapperStyle={styles.gridRow}
-        numColumns={2} data={books} ListHeaderComponent={syncBanner ? <>{syncBanner}</> : undefined}
+        numColumns={2} data={books.filter(book => isBhaktiBook(book.id) === bhakti)} ListHeaderComponent={syncBanner ? <>{syncBanner}</> : undefined}
         keyExtractor={book => book.id}
         renderItem={({item}) => {
           const last = item.passages.at(item.passages.indexOfId(lastByBook[item.id]));
@@ -103,7 +105,8 @@ export function BooksScreen({
           const title = t(item.title);
           const label = `${title}, ${installed ? t('open') : t('download')}`;
           const passageNumber = last?.label.replace(/^(?:TEXTS?|PASSAGE)\s+/i, '');
-          const description = installed
+          const category = bhaktiCategory(item.id);
+          const description = category ? t(category) : installed
             ? last ? item.progressUnit === 'verse'
               ? formatUiMessage(t('Chapter {0} · Verse {1}'), last.chapter, passageNumber ?? last.label)
               : formatUiMessage(t('{0} · Passage {1}'), localChapter(last.chapterTitle), passageNumber ?? last.label)
