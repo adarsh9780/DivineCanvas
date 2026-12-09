@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import type { ComponentProps } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewProps } from 'react-native';
 import { Column, Host, ListItem } from '@expo/ui';
@@ -16,10 +17,11 @@ type WalkthroughPanelProps = PanelProps & {
 };
 
 export function ProfileAccountPanel({colors, scrollProps, onProfileChange, syncEnabled, onSyncChange, onSaved}: AccountPanelProps) {
+  const router = useRouter();
   const {appLanguage} = useAppLanguage();
   const styles = createStyles(colors);
-  return <ScrollView {...scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.settingsList}>
-          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={onProfileChange} syncEnabled={syncEnabled} onSyncChange={onSyncChange} onSaved={onSaved}/>}
+  return <ScrollView {...scrollProps} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={[styles.settingsList, {flexGrow:1}]}>
+          {accountEnabled && <AccountSettings colors={colors} hindi={appLanguage==='hi'} onProfileChange={onProfileChange} syncEnabled={syncEnabled} onSyncChange={onSyncChange} onSaved={onSaved} onSignedIn={() => router.navigate('/')}/>}
         </ScrollView>;
 }
 

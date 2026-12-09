@@ -1,19 +1,22 @@
 import { translate, translateUiVariant, formatUiMessage } from './uiTranslations';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { AccountRequestError, deleteAccount, loadAccountSession, refreshAccountProfile, requestEmailCode, saveAccountProfile, signOutAccount, verifyEmailCode, type AccountSession } from './accountSession';
 import type { Palette } from './readingAppearance';
 
 const showPhoneField = false;
+const CODE_LENGTH = 6;
+const CODE_SLOTS = Array.from({length:CODE_LENGTH}, (_,index) => index);
 
 type Profile = Pick<AccountSession, 'email' | 'name' | 'userId'>;
 
-export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncEnabled, onSyncChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void; syncEnabled: boolean; onSyncChange?: (value: boolean) => Promise<void> }) {
+export function AccountSettings({ colors, hindi, onProfileChange, onSaved, onSignedIn, syncEnabled, onSyncChange }: { colors: Palette; hindi: boolean; onProfileChange: (profile: Profile | null) => void; onSaved: () => void; onSignedIn: () => void; syncEnabled: boolean; onSyncChange?: (value: boolean) => Promise<void> }) {
   const t = (english:string) => translate(hindi ? 'hi' : 'en', english);
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  const [codeFocused, setCodeFocused] = useState(false);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [session, setSession] = useState<AccountSession | null>(null);
   const [busy, setBusy] = useState(true);
@@ -56,7 +59,7 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
   }, [restoreAttempt, onProfileChange]);
 
   async function submit(resend = false) {
-    if (busy || working.current || session) return;
+    if (busy || working.current || session || (challenge && !resend && code.length !== CODE_LENGTH)) return;
     working.current = true;
     setBusy(true);
     setError('');
@@ -69,6 +72,8 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
         onProfileChange(verified);
         setCode('');
         setChallenge(null);
+        Keyboard.dismiss();
+        onSignedIn();
       } else {
         const address = email.trim();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
@@ -185,9 +190,9 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
     }}><Text style={{ color: colors.accent }}>{translateUiVariant(t, "Try again", "account retry")}</Text></Pressable>
   </View>;
 
-  const disabled = busy || (!session && (challenge ? code.length !== 6 : !email.trim()));
+  const disabled = busy || (!session && (challenge ? code.length !== CODE_LENGTH : !email.trim()));
   const fieldLabel = challenge ? (t("Six-digit code")) : (t("Email address"));
-  return <View style={styles.group}>
+  return <View style={[styles.group, !session && styles.centered]}>
     <Text style={[styles.description, { color: colors.muted }]}>
       {session ? (t("Signed in as")) : challenge
         ? (formatUiMessage(t("Enter the code sent to {0}."), email.trim()))
@@ -195,20 +200,42 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
     </Text>
     {session ? <Text selectable style={[styles.label, { color: colors.ink }]}>{session.email}</Text> : <View style={styles.field}>
       <Text style={[styles.label, { color: colors.ink }]}>{fieldLabel}</Text>
-      <TextInput
-        key={challenge ? 'code' : 'email'}
+      {challenge ? <View style={styles.codeField}>
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.codeBoxes}>
+          {CODE_SLOTS.map(index => <View key={index} style={[styles.codeBox, {
+            backgroundColor:colors.white,
+            borderColor:codeFocused && index === Math.min(code.length, CODE_LENGTH - 1) ? colors.accent : colors.line,
+          }]}>
+            <Text style={[styles.codeDigit, {color:colors.ink}]}>{code[index] ?? ''}</Text>
+          </View>)}
+        </View>
+        <TextInput
+          accessibilityLabel={fieldLabel}
+          autoComplete="one-time-code"
+          keyboardType="number-pad"
+          autoFocus
+          caretHidden
+          editable={!busy}
+          value={code}
+          onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+          onFocus={() => setCodeFocused(true)}
+          onBlur={() => setCodeFocused(false)}
+          onSubmitEditing={() => { if (!disabled) void submit(); }}
+          style={styles.codeInput}
+        />
+      </View> : <TextInput
         accessibilityLabel={fieldLabel}
         autoCapitalize="none"
         autoCorrect={false}
-        autoComplete={challenge ? 'one-time-code' : 'email'}
-        keyboardType={challenge ? 'number-pad' : 'email-address'}
-        maxLength={challenge ? 6 : 254}
+        autoComplete="email"
+        keyboardType="email-address"
+        maxLength={254}
         editable={!busy}
-        value={challenge ? code : email}
-        onChangeText={challenge ? value => setCode(value.replace(/\D/g, '')) : setEmail}
+        value={email}
+        onChangeText={setEmail}
         onSubmitEditing={() => { if (!disabled) void submit(); }}
         style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.white }]}
-      />
+      />}
     </View>}
     {session && <View style={styles.field}>
       <Text style={[styles.label, { color: colors.ink }]}>{session.name ? (t("Profile name")) : (t("Choose your profile name"))}</Text>
@@ -269,6 +296,12 @@ export function AccountSettings({ colors, hindi, onProfileChange, onSaved, syncE
 
 const styles = StyleSheet.create({
   group: { gap: 20, width: '100%', maxWidth: 440, alignSelf: 'center', paddingVertical: 16 },
+  centered: { marginVertical: 'auto' },
+  codeField: { position: 'relative' },
+  codeBoxes: { flexDirection: 'row', direction: 'ltr', gap: 8 },
+  codeBox: { flex: 1, minHeight: 52, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 10 },
+  codeDigit: { fontSize: 22, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  codeInput: { ...StyleSheet.absoluteFill, color: 'transparent', fontSize: 16 },
   description: { fontSize: 16, lineHeight: 24 },
   label: { fontSize: 16, fontWeight: '600' },
   field: { gap: 8 },
