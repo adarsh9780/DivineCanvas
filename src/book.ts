@@ -42,11 +42,18 @@ function itihasaBook(name: 'ramayana'|'mahabharata', title:string, cover:ImageSo
     passages:chapterPassageSource(manifest.chapters),
   };
 }
+const prayerCovers: Record<string, ImageSourcePropType> = {
+  'bhakti-hanuman': require('../assets/books/bhakti/hanuman-cover.jpg'),
+  'bhakti-lakshmi-chalisa': require('../assets/books/bhakti/lakshmi-chalisa-cover.jpg'),
+  'bhakti-jagdish': require('../assets/books/bhakti/jagdish-cover.jpg'),
+  'bhakti-lakshmi-aarti': require('../assets/books/bhakti/lakshmi-aarti-cover.jpg'),
+};
+
 export const books: Book[] = [
   {id:GITA_BOOK_ID, title:'Bhagavad Gita', shortTitle:'Gita', cover:require('../assets/books/gita/background-05.jpg'), languages:['en','hi','sa'], progressUnit:'verse', passages:arrayPassageSource(passages), chapters},
   itihasaBook('ramayana', 'Ramayana', require('../assets/books/ramayana/cover.jpg'), itihasaManifest.ramayana),
   itihasaBook('mahabharata', 'Mahabharata', require('../assets/books/mahabharata/cover.jpg'), itihasaManifest.mahabharata),
-  ...bundledPrayers.map(({edition}):Book => ({id:edition.id,title:edition.title,shortTitle:edition.title,cover:undefined,languages:edition.languages,progressUnit:'verse',chapters:edition.chapters,passages:chapterPassageSource(edition.chapters)})),
+  ...bundledPrayers.map(({edition}):Book => ({id:edition.id,title:edition.title,shortTitle:edition.title,cover:prayerCovers[edition.id],languages:edition.languages,progressUnit:'verse',chapters:edition.chapters,passages:chapterPassageSource(edition.chapters)})),
 ];
 
 export function catalogBook(edition: import('./bookCatalog').BookEdition): Book | undefined {
