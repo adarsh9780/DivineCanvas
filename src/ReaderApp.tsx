@@ -43,7 +43,7 @@ import { useBookText } from './useBookText';
 import { BookCatalogContext, useBookCatalog, useBookCatalogState } from './useBookCatalog';
 import { createBookTransfers } from './bookTransfers';
 import { offlineBookRepository } from './bookDownloads';
-import type { BookRepository } from './bookRepository';
+import type { BookRepository, PassageMatch } from './bookRepository';
 import { useBookEditionActions } from './useBookEditionActions';
 import { GITA_BOOK_ID, passages as gitaPassages, type Book, type Passage } from './book';
 import { useBooksSession } from './BooksSession';
@@ -489,11 +489,14 @@ export default function ReaderProvider({
     catalog:bookCatalog, transfers:bookTransfers, appLanguage, t, freedStorage,
     openInstalled:book => openBook(book,true,true),
   });
-  function openBook(book: Book, justDownloaded = false, startReading = false) {
+  const searchPassages = useCallback((bookId: string, query: string) =>
+    readText(bookId, reader => reader.search?.(query) ?? Promise.resolve([])), [readText]);
+
+  function openBook(book: Book, justDownloaded = false, startReading = false, match?: PassageMatch) {
     if (!justDownloaded && bookTransfers.getSnapshot()?.id === book.id) return;
     if (!justDownloaded && !installedBooks[book.id]) {void installBook(book, startReading); return;}
     stopReadAloud();
-    const {position:next,language:targetLanguage} = session.openBook(book,lastByBook[book.id],isBhaktiBook(book.id) ? 'sa' : undefined);
+    const {position:next,language:targetLanguage} = session.openBook(book,match?.id ?? lastByBook[book.id],match?.language ?? (isBhaktiBook(book.id) ? 'sa' : undefined));
     clearSelection();
     setImmersive(defaultImmersive);
     setScreen('read');
@@ -634,7 +637,7 @@ export default function ReaderProvider({
   const libraryActions: BookLibraryActions = {
     activate:activateBooks, localChapter, lastByBook,
     syncPrompt:offerSignInPrompt ? {dismiss:dismissSignInPrompt, signIn:() => {dismissSignInPrompt(); openSettingsPage('account');}} : null,
-    openBook, openBookInfo, showBookUpdate,
+    openBook, openPassage:(book, match) => openBook(book, false, false, match), searchPassages, openBookInfo, showBookUpdate,
   };
   const savedItems = () => [...new Set([...Object.keys(saved), ...Object.keys(notes)])]
     .map(id => passages.indexOfId(id)).filter(position => position >= 0).sort((a, b) => a - b)

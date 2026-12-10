@@ -1,5 +1,7 @@
 import { formatUiMessage, translateUiVariant } from './uiTranslations';
 import { bhaktiCategory, isBhaktiBook } from './bhaktiContent';
+import type { PassageMatch } from './bookRepository';
+import { LibrarySearch } from './LibrarySearch';
 import { MusicControl } from './MusicControl';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -31,6 +33,8 @@ export type BooksScreenProps = {
   availableEdition(id: string): BookEdition | undefined;
   bookDownload: {id: string; progress: number} | null;
   openBook(book: Book): void;
+  openPassage(book: Book, match: PassageMatch): void;
+  searchPassages(bookId: string, query: string): Promise<PassageMatch[]>;
   openBookInfo(book: Book): void;
   showBookUpdate(book: Book, edition: BookEdition): void;
   cancelDownload(): void;
@@ -39,9 +43,10 @@ export type BooksScreenProps = {
 export function BooksScreen({
   books, bhakti = false, colors, appLanguage, t, localChapter, checkingBooks,
   checkBookCatalog, lastByBook, installedBooks, availableEdition, updates, bookDownload,
-  openBook, openBookInfo, showBookUpdate, cancelDownload,
+  openBook, openPassage, searchPassages, openBookInfo, showBookUpdate, cancelDownload,
 }: BooksScreenProps) {
   const [viewport, setViewport] = useState({width:0,height:0});
+  const [searchOpen, setSearchOpen] = useState(false);
   const {fontScale} = useWindowDimensions();
   const canCheck = Platform.OS !== 'web';
   const gridWidth = Math.min(viewport.width, MAX_GRID_WIDTH);
@@ -78,6 +83,14 @@ export function BooksScreen({
 
   return <>
     <SectionHeader title={t(bhakti ? 'Bhakti' : 'Books')} colors={colors} action={<View style={styles.headerActions}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t(searchOpen ? 'Close search' : 'Search')}
+        accessibilityState={{expanded:searchOpen}} style={styles.headerButton} onPress={() => {
+          if (!searchOpen && canCheck) void checkBookCatalog(true);
+          setSearchOpen(!searchOpen);
+        }}>
+        <SymbolView name={searchOpen ? {ios:'xmark',android:'close',web:'close'} : {ios:'magnifyingglass',android:'search',web:'search'}}
+          tintColor={colors.ink} size={23}/>
+      </Pressable>
       {canCheck && <Pressable accessibilityRole="button" accessibilityLabel={t("Check for book updates")}
         accessibilityState={{disabled:checkingBooks,busy:checkingBooks}} disabled={checkingBooks}
         onPress={() => void refresh()} style={styles.headerButton}>
@@ -86,7 +99,10 @@ export function BooksScreen({
       </Pressable>}
       <MusicControl color={colors.ink}/>
     </View>}/>
-    <View style={styles.viewport} onLayout={({nativeEvent:{layout:{width,height}}}) =>
+    {searchOpen ? <LibrarySearch books={books} bhakti={bhakti} colors={colors} t={t}
+      installedBooks={installedBooks} availableEdition={availableEdition} checkingBooks={checkingBooks}
+      searchPassages={searchPassages} openPassage={openPassage} openBook={openBook} showBookUpdate={showBookUpdate}/>
+    : <View style={styles.viewport} onLayout={({nativeEvent:{layout:{width,height}}}) =>
       setViewport(current => current.width === width && current.height === height ? current : {width,height})}>
       {coverWidth > 0 && <FlatList
         style={{width:gridWidth}} contentContainerStyle={styles.grid} columnWrapperStyle={styles.gridRow}
@@ -155,7 +171,7 @@ export function BooksScreen({
           </View>;
         }}
       />}
-    </View>
+    </View>}
   </>;
 }
 

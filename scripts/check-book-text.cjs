@@ -26,6 +26,14 @@ async function run() {
   assert.deepEqual(Object.keys(saved), ['gita:1:6']);
   assert.equal(saved['gita:1:6'].sa, passage.sa);
   assert.deepEqual(await reader.readSaved([]), {});
+  const search = async query => (await reader.search(query)).map(row => ({...row}));
+  assert.deepEqual(await search('VERSE'), [{id:'gita:1:6', language:'en', excerpt:'Verse'}]);
+  assert.deepEqual(await search('आगे'), [{id:'gita:1:5', language:'hi', excerpt:'आगे'}]);
+  assert.deepEqual(await search('श्लोकः'), [{id:'gita:1:6', language:'sa', excerpt:'श्लोकः'}]);
+  assert.deepEqual(await reader.search('%'), []);
+  const insert = db.prepare('INSERT INTO passages VALUES (?, ?, ?, ?, ?)');
+  for (let index = 10; index < 30; index++) insert.run(index, `test:${index}`, 'Repeated verse', '', '');
+  assert.equal((await reader.search('verse')).length, 12);
   await reader.close();
   console.log('PASS: reading by position, language, and saved IDs works across the book interface.');
 }

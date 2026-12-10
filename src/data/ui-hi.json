@@ -1,4 +1,13 @@
 {
+  "Search": "खोजें",
+  "Close search": "खोज बंद करें",
+  "Search prayers and passages": "प्रार्थनाएँ और अंश खोजें",
+  "Search books and passages": "किताबें और अंश खोजें",
+  "Titles": "शीर्षक",
+  "Available to download": "डाउनलोड के लिए उपलब्ध",
+  "No results found.": "कोई परिणाम नहीं मिला।",
+  "Some downloaded passages couldn’t be searched.": "कुछ डाउनलोड किए गए अंशों में खोज नहीं हो सकी।",
+  "Search catalog titles and text in downloaded books.": "कैटलॉग में शीर्षक और डाउनलोड की गई किताबों में पाठ खोजें।",
   "Continue without signing in": "बिना साइन इन किए जारी रखें",
   "Lakshmi Chalisa": "लक्ष्मी चालीसा",
   "Bhakti": "भक्ति",

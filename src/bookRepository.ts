@@ -1,9 +1,12 @@
-import type { Book, Passage } from './book';
+import type { Book, Passage, ReadingLanguage } from './book';
 import type { BookEdition } from './bookCatalog';
 
 export type PassageText = Pick<Passage, 'en' | 'hi' | 'sa'>;
 
+export type PassageMatch = {id:string; language:ReadingLanguage; excerpt:string};
+
 export interface BookTextReader {
+  search?(query: string): Promise<PassageMatch[]>;
   readAt(position: number): Promise<PassageText | null>;
   readWindow(start: number, end: number): Promise<Record<number, PassageText>>;
   readSaved(ids: readonly string[]): Promise<Record<string, PassageText>>;

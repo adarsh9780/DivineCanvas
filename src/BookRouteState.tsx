@@ -5,7 +5,7 @@ import type { createBookTransfers } from './bookTransfers';
 import type { PassageNavigationItem } from './PassageNavigationList';
 
 export type BookLibraryActions = Pick<BooksScreenProps,
-  'localChapter' | 'lastByBook' | 'openBook' | 'openBookInfo' | 'showBookUpdate'> & {
+  'localChapter' | 'lastByBook' | 'openBook' | 'openPassage' | 'searchPassages' | 'openBookInfo' | 'showBookUpdate'> & {
   activate(): void;
   syncPrompt: {dismiss(): void; signIn(): void} | null;
 };
